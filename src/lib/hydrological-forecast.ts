@@ -334,9 +334,23 @@ export function calculateHydrologicalForecast(
       // Interpolação por cosseno para uma curva fluida do rio
       const mu2 = (1 - Math.cos(fraction * Math.PI)) / 2;
       
-      const interpLevel = y1 * (1 - mu2) + y2 * mu2;
-      const interpMin = minY1 * (1 - mu2) + minY2 * mu2;
-      const interpMax = maxY1 * (1 - mu2) + maxY2 * mu2;
+      let interpLevel = y1 * (1 - mu2) + y2 * mu2;
+      let interpMin = minY1 * (1 - mu2) + minY2 * mu2;
+      let interpMax = maxY1 * (1 - mu2) + maxY2 * mu2;
+
+      // No primeiro dia, mescla a inércia real (velocidade atual do rio) para que o gráfico não fique plano
+      if (isFirstDay) {
+        // Peso da inércia inicial (cai de 1 para 0 usando curva quadrática para estabilizar mais rápido)
+        const inertiaWeight = Math.pow(1 - fraction, 2); 
+        
+        const linearLevel = level0 + (recentTrendRate * h);
+        const linearMin = min0 + (recentTrendRate * h);
+        const linearMax = max0 + (recentTrendRate * h);
+
+        interpLevel = (linearLevel * inertiaWeight) + (interpLevel * (1 - inertiaWeight));
+        interpMin = (linearMin * inertiaWeight) + (interpMin * (1 - inertiaWeight));
+        interpMax = (linearMax * inertiaWeight) + (interpMax * (1 - inertiaWeight));
+      }
       
       // Formata a hora "HH:mm"
       const dateObj = new Date(hData.time);
