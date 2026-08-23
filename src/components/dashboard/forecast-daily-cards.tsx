@@ -52,14 +52,16 @@ export default function ForecastDailyCards({ weather, projection }: ForecastDail
             <CloudRain className="h-6 w-6" />
           </div>
           <div>
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-bold text-sky-300 uppercase tracking-wider">
-                Previsão Meteorológica da Bacia
-              </span>
+            <h2 className="text-base sm:text-lg font-black text-white">
+              Previsão Meteorológica & Projeção Hidrológica (7 Dias)
+            </h2>
+            <p className="text-[11px] sm:text-xs text-sky-200 mt-0.5 mb-1.5">
+              Estimativa do comportamento do Rio Negro com base nas chuvas.
+            </p>
+            <div className="text-sm font-bold text-white">
+              Acumulado Previsto da Bacia:{' '}
+              <span className="text-sky-300">{weather.totalForecastRain7Days.toFixed(1)} mm</span>
             </div>
-            <h4 className="text-base sm:text-lg font-black text-white">
-              Total Previsto: {weather.totalForecastRain7Days.toFixed(1)} mm nos próximos 7 dias
-            </h4>
           </div>
         </div>
 

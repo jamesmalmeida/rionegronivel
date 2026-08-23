@@ -354,21 +354,7 @@ export default function DashboardPage() {
       {/* ========================================================================= */}
       {activeTab === 'forecast' && (
         <div className="space-y-4 sm:space-y-6 animate-in fade-in duration-200">
-          <div className="bg-gradient-to-r from-blue-600 via-sky-600 to-indigo-700 rounded-2xl p-4 sm:p-6 text-white shadow-sm">
-            <div className="flex items-center gap-3">
-              <div className="p-2.5 bg-white/20 backdrop-blur-md rounded-xl">
-                <CloudRain className="w-6 h-6 text-white" />
-              </div>
-              <div>
-                <h2 className="text-base sm:text-lg font-bold">
-                  Previsão Meteorológica & Projeção Hidrológica (7 Dias)
-                </h2>
-                <p className="text-xs sm:text-sm text-blue-100 mt-0.5">
-                  Estimativa do comportamento do Rio Negro para a próxima semana com base nas chuvas previstas na bacia hidrográfica.
-                </p>
-              </div>
-            </div>
-          </div>
+
 
           {forecastData && forecastData.success ? (
             <>
