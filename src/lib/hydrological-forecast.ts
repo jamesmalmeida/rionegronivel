@@ -308,10 +308,10 @@ export function calculateHydrologicalForecast(
     const max2 = projectedDays[2].maxLevel;
 
     // Find the index in forecastHourly that is closest to "Agora"
-    const nowMs = Date.now();
+    const currentLocalStr = new Date().toLocaleString('sv-SE', { timeZone: 'America/Sao_Paulo' }).replace(' ', 'T').substring(0, 16);
     let startIndex = 0;
     for (let i = 0; i < forecastHourly.length; i++) {
-      if (new Date(forecastHourly[i].time).getTime() > nowMs) {
+      if (forecastHourly[i].time > currentLocalStr) {
         startIndex = Math.max(0, i - 1);
         break;
       }
@@ -352,9 +352,8 @@ export function calculateHydrologicalForecast(
         interpMax = (linearMax * inertiaWeight) + (interpMax * (1 - inertiaWeight));
       }
       
-      // Formata a hora "HH:mm"
-      const dateObj = new Date(hData.time);
-      const timeFormatted = dateObj.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+      // Formata a hora "HH:mm" extraindo diretamente da string (evita bugs de fuso horário UTC no servidor)
+      const timeFormatted = hData.time.substring(11, 16);
 
       projectedHours.push({
         time: hData.time,
