@@ -307,10 +307,20 @@ export function calculateHydrologicalForecast(
     const max1 = projectedDays[1].maxLevel;
     const max2 = projectedDays[2].maxLevel;
 
-    // Loop até 48h (ou o tamanho do array horário)
-    const limit = Math.min(forecastHourly.length, 48);
+    // Find the index in forecastHourly that is closest to "Agora"
+    const nowMs = Date.now();
+    let startIndex = 0;
+    for (let i = 0; i < forecastHourly.length; i++) {
+      if (new Date(forecastHourly[i].time).getTime() > nowMs) {
+        startIndex = Math.max(0, i - 1);
+        break;
+      }
+    }
+
+    // Loop até 48h (ou o limite disponível a partir de agora)
+    const limit = Math.min(forecastHourly.length - startIndex, 48);
     for (let h = 0; h < limit; h++) {
-      const hData = forecastHourly[h];
+      const hData = forecastHourly[startIndex + h];
       const fraction = (h % 24) / 24;
       const isFirstDay = h < 24;
 
