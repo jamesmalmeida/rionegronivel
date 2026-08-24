@@ -63,7 +63,7 @@ export default function ShareButton({
     })();
 
     return (
-      `🌊 *Nível Rio Negro — RioMafra*\n\n` +
+      `🌊 *RioMafra Alerta — RioMafra*\n\n` +
       `📏 *Nível Atual:* ${level.toFixed(2)} m\n` +
       `🚨 *Situação:* ${getStatusEmoji()}\n` +
       `📈 *Tendência:* ${getTrendText()}\n` +
@@ -80,7 +80,7 @@ export default function ShareButton({
     if (navigator.share) {
       try {
         await navigator.share({
-          title: 'Nível Rio Negro — Boletim em Tempo Real',
+          title: 'RioMafra Alerta — Boletim em Tempo Real',
           text: getShareText(false),
           url,
         });

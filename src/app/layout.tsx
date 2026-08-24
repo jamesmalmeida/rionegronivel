@@ -11,7 +11,7 @@ export const viewport: Viewport = {
 };
 
 export const metadata: Metadata = {
-  title: "Nível Rio Negro",
+  title: "RioMafra Alerta",
   description:
     "App para monitorar perigos de enchente em RioMafra. Acompanhe o nível do Rio Negro em tempo real com dados da telemetria e alertas para Rio Negro (PR) e Mafra (SC).",
   keywords: [
@@ -39,10 +39,10 @@ export const metadata: Metadata = {
   appleWebApp: {
     capable: true,
     statusBarStyle: "default",
-    title: "Nível Rio Negro",
+    title: "RioMafra Alerta",
   },
   openGraph: {
-    title: "Nível Rio Negro",
+    title: "RioMafra Alerta",
     description: "App para monitorar perigos de enchente em RioMafra.",
     type: "website",
     images: ["/icon-512.png"],
@@ -69,7 +69,7 @@ export default function RootLayout({
               <div className="w-10 h-10 rounded-xl overflow-hidden shadow-sm border border-slate-200 bg-white shrink-0 flex items-center justify-center">
                 <Image
                   src="/logo.png"
-                  alt="Logo Nível Rio Negro - Ponte Metálica e Prevenção"
+                  alt="Logo RioMafra Alerta - Ponte Metálica e Prevenção"
                   width={40}
                   height={40}
                   className="w-full h-full object-cover"
@@ -79,7 +79,7 @@ export default function RootLayout({
               <div>
                 <div className="flex items-center gap-2">
                   <h1 className="text-base sm:text-lg font-black text-slate-900 tracking-tight">
-                    Nível Rio Negro
+                    RioMafra Alerta
                   </h1>
                   <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-800">
                     AO VIVO
@@ -119,7 +119,7 @@ export default function RootLayout({
               Dados transmitidos por telemetria via Agência Nacional de Águas (ANA) e SNIRH.
             </p>
             <p className="text-[11px] text-slate-400">
-              Nível Rio Negro • App para monitorar perigos de enchente em RioMafra © 2026
+              RioMafra Alerta • App para monitorar perigos de enchente em RioMafra © 2026
             </p>
           </div>
         </footer>

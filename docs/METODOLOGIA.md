@@ -1,6 +1,6 @@
 # Documentação Metodológica: Simulador de Enchentes (Rio Negro e Mafra)
 
-Esta documentação descreve a base científica, os modelos matemáticos e a lógica de negócios implementada na ferramenta de simulação e probabilidade de enchentes do sistema Hidro Alert, focada nas cidades-irmãs de Rio Negro (PR) e Mafra (SC).
+Esta documentação descreve a base científica, os modelos matemáticos e a lógica de negócios implementada na ferramenta de simulação e probabilidade de enchentes do sistema RioMafra Alerta, focada nas cidades-irmãs de Rio Negro (PR) e Mafra (SC).
 
 ## 1. Contexto e Extração de Dados
 

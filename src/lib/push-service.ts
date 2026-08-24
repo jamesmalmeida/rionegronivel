@@ -5,7 +5,7 @@
 import webPush from 'web-push';
 import { getAllSubscriptions, removeSubscription, type StoredSubscription } from './push-storage';
 
-// Chaves VAPID oficiais do Nível Rio Negro (com suporte a override via variáveis de ambiente)
+// Chaves VAPID oficiais do RioMafra Alerta (com suporte a override via variáveis de ambiente)
 export const VAPID_PUBLIC_KEY =
   process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY ||
   'BK2V_jy4tNc8hzwZr1hnN1zHzO4Rq-IXyjW7HDtZsHt4TeTd48fzzjGgdBsF5TgOyN2otcQ2dNmm89CBvugSxAU';

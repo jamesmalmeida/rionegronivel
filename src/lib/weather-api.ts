@@ -1,5 +1,5 @@
 // ============================================================
-// Hidro Alert — Cliente de Previsão Meteorológica (Open-Meteo)
+// RioMafra Alerta — Cliente de Previsão Meteorológica (Open-Meteo)
 // ============================================================
 
 export interface DailyWeatherForecast {

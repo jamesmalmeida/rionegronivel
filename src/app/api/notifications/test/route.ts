@@ -29,7 +29,7 @@ export async function POST(req: Request) {
     };
 
     const success = await sendPushToSubscription(testSub, {
-      title: '🚨 Teste de Alerta — Nível Rio Negro',
+      title: '🚨 Teste de Alerta — RioMafra Alerta',
       body: `Conexão direta com o servidor ativa! O nível do rio está em ${Number(level).toFixed(2)} m.`,
       url: '/',
       tag: 'test-push-alert',

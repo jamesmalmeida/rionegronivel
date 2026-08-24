@@ -1,4 +1,4 @@
-# Nível Rio Negro
+# RioMafra Alerta
 
 > App para monitorar perigos de enchente em RioMafra (Rio Negro - PR e Mafra - SC).
 

@@ -1,5 +1,5 @@
 // ============================================================
-// Hidro Alert — Cliente da API da ANA (Agência Nacional de Águas)
+// RioMafra Alerta — Cliente da API da ANA (Agência Nacional de Águas)
 // Suporta a nova API REST em JSON e faz fallback automático para o SOAP antigo
 // ============================================================
 

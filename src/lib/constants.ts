@@ -1,5 +1,5 @@
 // ============================================================
-// Nível Rio Negro — Constantes e Configuração
+// RioMafra Alerta — Constantes e Configuração
 // ============================================================
 
 // ----- Estações da Bacia do Rio Negro -----

@@ -313,7 +313,7 @@ export default function NotificationDialog({
       } else {
         // Fallback para notificação local caso push falhe
         if (reg) {
-          reg.showNotification('🚨 Teste Local — Nível Rio Negro', {
+          reg.showNotification('🚨 Teste Local — RioMafra Alerta', {
             body: `Nível do rio em ${currentLevel.toFixed(2)} m.`,
             icon: '/icon',
           });
@@ -408,7 +408,7 @@ export default function NotificationDialog({
                         <strong className="block mb-1 text-white">Como resolver no Android:</strong>
                         {typeof window !== 'undefined' && window.matchMedia('(display-mode: standalone)').matches ? (
                           <>
-                            Como você instalou o app, vá nas <strong>Configurações do Celular</strong> &gt; <strong>Aplicativos</strong> &gt; <strong>Nível Rio Negro</strong> &gt; <strong>Permissões</strong> e permita as Notificações.
+                            Como você instalou o app, vá nas <strong>Configurações do Celular</strong> &gt; <strong>Aplicativos</strong> &gt; <strong>RioMafra Alerta</strong> &gt; <strong>Permissões</strong> e permita as Notificações.
                           </>
                         ) : (
                           <>

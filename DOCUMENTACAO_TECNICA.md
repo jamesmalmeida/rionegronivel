@@ -1,4 +1,4 @@
-# Documentação Técnica — Hidro Alert: Nível Rio Negro
+# Documentação Técnica — RioMafra Alerta
 
 > **Sistema de Monitoramento Hidrológico e Alerta de Enchentes para Rio Negro (PR) e Mafra (SC)**
 
@@ -6,7 +6,7 @@
 
 ## 1. Visão Geral do Projeto
 
-O **Hidro Alert** é uma aplicação web progressiva (PWA) desenvolvida em **Next.js 16 / React 19** para monitoramento em tempo real do nível do **Rio Negro** na região de Rio Negro (PR) e Mafra (SC), com base nos dados oficiais da **Agência Nacional de Águas e Saneamento Básico (ANA)**.
+O **RioMafra Alerta** é uma aplicação web progressiva (PWA) desenvolvida em **Next.js 16 / React 19** para monitoramento em tempo real do nível do **Rio Negro** na região de Rio Negro (PR) e Mafra (SC), com base nos dados oficiais da **Agência Nacional de Águas e Saneamento Básico (ANA)**.
 
 ### 1.1 Objetivos
 

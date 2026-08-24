@@ -97,7 +97,7 @@ export default function InstallPWABanner() {
             </div>
             <div className="min-w-0">
               <h4 className="text-xs sm:text-sm font-bold text-white leading-tight truncate">
-                Instalar Nível Rio Negro
+                Instalar RioMafra Alerta
               </h4>
               <p className="text-[11px] text-slate-300 leading-tight mt-0.5 truncate">
                 Acesse em 1 toque na tela inicial

@@ -2,8 +2,8 @@ import { MetadataRoute } from 'next';
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: 'Nível Rio Negro',
-    short_name: 'Nível Rio Negro',
+    name: 'RioMafra Alerta',
+    short_name: 'RioMafra Alerta',
     description: 'Monitoramento e alerta de enchentes em Rio Negro (PR) e Mafra (SC).',
     start_url: '/',
     display: 'standalone',

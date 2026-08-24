@@ -1,5 +1,5 @@
 // ============================================================
-// Hidro Alert — Análise Estatística e Hidrológica (Gumbel & Risco)
+// RioMafra Alerta — Análise Estatística e Hidrológica (Gumbel & Risco)
 // ============================================================
 
 import { RISK_THRESHOLDS, RiskLevel } from './constants';

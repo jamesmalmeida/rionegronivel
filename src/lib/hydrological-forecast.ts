@@ -1,5 +1,5 @@
 // ============================================================
-// Hidro Alert — Motor Hidrológico de Projeção & Probabilidade
+// RioMafra Alerta — Motor Hidrológico de Projeção & Probabilidade
 // ============================================================
 
 import { RISK_THRESHOLDS, RiskLevel } from './constants';

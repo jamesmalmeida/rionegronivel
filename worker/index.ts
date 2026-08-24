@@ -18,7 +18,7 @@ self.addEventListener('push', (event: any) => {
 
   try {
     const data = event.data.json();
-    const title = data.title || '🚨 Alerta — Nível Rio Negro';
+    const title = data.title || '🚨 Alerta — RioMafra Alerta';
     const options: NotificationOptions = {
       body: data.body || 'O nível do Rio Negro foi atualizado.',
       icon: data.icon || '/icon',
