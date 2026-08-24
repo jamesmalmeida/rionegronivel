@@ -189,15 +189,41 @@ export async function GET() {
       });
     }
 
-    // Cria o array exclusivo para o gráfico horário (48h)
+    // Cria o array exclusivo para o gráfico horário (Todo o dia de Hoje: 00:00 às 23:00)
     const hourlyChartData: CombinedChartPoint[] = [];
     
     const currentLocalStr = today.toLocaleString('sv-SE', { timeZone: 'America/Sao_Paulo' }).replace(' ', 'T').substring(0, 16);
     const currentDateStr = currentLocalStr.split('T')[0];
 
-    // Adiciona o ponto 'Hoje' como início do gráfico horário
+    // 1. Horas passadas do dia atual (00:00 até a hora anterior ao Agora)
+    const currentHourNum = parseInt(currentLocalStr.substring(11, 13), 10);
+    
+    for (let h = 0; h <= currentHourNum; h++) {
+      const hourStr = h.toString().padStart(2, '0');
+      const timeStr = `${currentDateStr}T${hourStr}:00`;
+      
+      // Encontra o nível observado real
+      const pastPoints = cleanedRiver.filter(p => p.date.substring(0, 16) <= timeStr);
+      const lastPoint = pastPoints.length > 0 ? pastPoints[pastPoints.length - 1] : { level: currentLevel };
+      
+      // Busca a chuva do modelo meteorológico para esta hora
+      const weatherHour = weatherData.hourly.find(w => w.time.startsWith(timeStr));
+      const hourRain = weatherHour ? weatherHour.precipitation : 0;
+
+      hourlyChartData.push({
+        date: timeStr,
+        dateFormatted: `${hourStr}:00`,
+        isObserved: true,
+        isForecast: false,
+        observedLevel: lastPoint.level,
+        level: lastPoint.level,
+        rain: hourRain,
+      });
+    }
+
+    // 2. Ponto de intersecção "Agora"
     hourlyChartData.push({
-      date: currentDateStr,
+      date: currentLocalStr,
       dateFormatted: 'Agora',
       isObserved: true,
       isForecast: true,
@@ -207,11 +233,15 @@ export async function GET() {
       minLevel: currentLevel,
       maxLevel: currentLevel,
       level: currentLevel,
-      rain: 0,
+      rain: recentRain24h / 24, // estimativa chuva/hora
     });
 
+    // 3. Horas futuras do dia atual (Projeção)
     if (projection.projectedHours && projection.projectedHours.length > 0) {
       for (const h of projection.projectedHours) {
+        // Ignora se não for de hoje
+        if (!h.time.startsWith(currentDateStr)) continue;
+        
         // Ignora as horas que já passaram (ou a hora atual, já coberta por 'Agora')
         if (h.time <= currentLocalStr) continue;
 
