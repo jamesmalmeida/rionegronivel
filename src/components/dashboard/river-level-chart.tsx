@@ -13,18 +13,11 @@ import {
 } from 'recharts';
 import {
   Loader2,
-  Trophy,
-  CheckCircle2,
-  XCircle,
-  MapPin,
   TrendingUp,
   TrendingDown,
   Activity,
-  RotateCcw,
-  Sparkles,
-  Info,
+  BookOpen,
 } from 'lucide-react';
-import { CRITICAL_POINTS } from '@/data/flood-map-data';
 
 export interface FloodEventPreset {
   year: number;
@@ -106,7 +99,6 @@ export default function RiverLevelChart({
   rightAction,
   currentLevel = 0,
 }: RiverLevelChartProps) {
-  const [selectedFlood, setSelectedFlood] = useState<FloodEventPreset | null>(null);
   const [showBridges, setShowBridges] = useState<boolean>(true);
 
   // 1. Resumo do Período Selecionado
@@ -156,44 +148,15 @@ export default function RiverLevelChart({
     return stats.max.date;
   }, [stats.max.date]);
 
-  // 2. Pontes e Bairros Atingidos pela Simulação Ativa
-  const activeLevel = selectedFlood ? selectedFlood.level : currentLevel;
-
-  const simulatedBridges = useMemo(() => {
-    return BRIDGES_DATA.map((b) => ({
-      ...b,
-      isBlocked: activeLevel >= b.threshold,
-    }));
-  }, [activeLevel]);
-
-  const affectedNeighborhoods = useMemo(() => {
-    if (!selectedFlood) return [];
-    return CRITICAL_POINTS.filter(
-      (p) => p.type === 'neighborhood' && selectedFlood.level >= p.floodThreshold
-    );
-  }, [selectedFlood]);
-
-  // 3. Domínio dinâmico do Eixo Y do gráfico
+  // 2. Domínio dinâmico do Eixo Y do gráfico
   const yDomain = useMemo(() => {
     const dataMax = stats.max.level;
-    if (selectedFlood) {
-      const ceiling = Math.max(dataMax + 0.5, selectedFlood.level + 0.8, 15.5);
-      return [0, Number(ceiling.toFixed(1))];
-    }
     if (showBridges) {
       const ceiling = Math.max(dataMax + 0.8, 7.5);
       return [0, Number(ceiling.toFixed(1))];
     }
     return ['auto', 'auto'];
-  }, [stats.max.level, selectedFlood, showBridges]);
-
-  const handleToggleFlood = (preset: FloodEventPreset) => {
-    if (selectedFlood?.year === preset.year) {
-      setSelectedFlood(null);
-    } else {
-      setSelectedFlood(preset);
-    }
-  };
+  }, [stats.max.level, showBridges]);
 
   return (
     <div className="space-y-3.5">
@@ -257,10 +220,10 @@ export default function RiverLevelChart({
           <div className="flex items-center gap-2">
             <div>
               <h3 className="text-sm sm:text-base font-bold text-slate-900 leading-tight">
-                Evolução Temporal do Nível & Simulação
+                Evolução Temporal do Nível
               </h3>
               <p className="text-[11px] text-slate-500 font-medium">
-                Série telemétrica recente com linhas de referência das pontes e cheias históricas
+                Série telemétrica recente com linhas de referência das pontes
               </p>
             </div>
             {isLoading && (
@@ -273,52 +236,6 @@ export default function RiverLevelChart({
 
           <div className="flex items-center gap-2 self-end sm:self-auto shrink-0">
             {rightAction}
-          </div>
-        </div>
-
-        {/* Barra de Botões: Simulação de Eventos Climáticos Históricos */}
-        <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-200/80 space-y-1.5">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 text-[11px] font-bold text-slate-700">
-              <Trophy className="h-3.5 w-3.5 text-purple-600" />
-              <span>Simular Linha de Cheia Histórica no Gráfico:</span>
-            </div>
-            {selectedFlood && (
-              <button
-                onClick={() => setSelectedFlood(null)}
-                className="inline-flex items-center gap-1 text-[10.5px] font-bold text-rose-600 hover:text-rose-700 bg-rose-50 hover:bg-rose-100 px-2 py-0.5 rounded-md transition-colors cursor-pointer"
-              >
-                <RotateCcw className="h-3 w-3" />
-                <span>Limpar Simulação</span>
-              </button>
-            )}
-          </div>
-
-          <div className="flex flex-wrap gap-1.5">
-            {HISTORICAL_FLOOD_PRESETS.map((preset) => {
-              const isSelected = selectedFlood?.year === preset.year;
-              return (
-                <button
-                  key={preset.year}
-                  onClick={() => handleToggleFlood(preset)}
-                  type="button"
-                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition-all cursor-pointer border flex items-center gap-1 ${
-                    isSelected
-                      ? 'bg-purple-600 text-white border-purple-700 shadow-2xs scale-[1.02]'
-                      : 'bg-white text-slate-700 border-slate-200 hover:border-purple-300 hover:text-purple-700'
-                  }`}
-                >
-                  <span
-                    className={`font-black text-[10px] ${
-                      isSelected ? 'text-purple-200' : 'text-purple-600'
-                    }`}
-                  >
-                    {preset.rank}
-                  </span>
-                  <span>{preset.label}</span>
-                </button>
-              );
-            })}
           </div>
         </div>
 
@@ -520,22 +437,6 @@ export default function RiverLevelChart({
                 </>
               )}
 
-              {/* 3. Linha Dinâmica da Cheia Histórica Selecionada */}
-              {selectedFlood && (
-                <ReferenceLine
-                  y={selectedFlood.level}
-                  stroke="#9333ea"
-                  strokeWidth={2.5}
-                  strokeDasharray="6 3"
-                  label={{
-                    position: 'insideTopRight',
-                    value: `⚠️ ${selectedFlood.shortLabel} (${selectedFlood.level.toFixed(2)}m)`,
-                    fill: '#7e22ce',
-                    fontSize: 11,
-                    fontWeight: 900,
-                  }}
-                />
-              )}
 
               {/* Área do Nível Observado */}
               <Area
@@ -552,91 +453,72 @@ export default function RiverLevelChart({
           </ResponsiveContainer>
         </div>
 
-        {/* 4. Card Dinâmico de Diagnóstico & Impacto da Simulação Selecionada */}
-        {selectedFlood ? (
-          <div className="p-3.5 sm:p-4 rounded-xl bg-purple-50/90 border border-purple-200 space-y-3 animate-in fade-in slide-in-from-top-2 duration-200">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <div className="p-1.5 rounded-lg bg-purple-600 text-white shrink-0">
-                  <Sparkles className="h-4 w-4" />
-                </div>
-                <div>
-                  <h4 className="text-xs sm:text-sm font-bold text-purple-950 leading-tight">
-                    Simulação Ativa: {selectedFlood.shortLabel} ({selectedFlood.level.toFixed(2)} m)
-                  </h4>
-                  <p className="text-[11px] text-purple-700 font-medium">
-                    {selectedFlood.description}
-                  </p>
-                </div>
-              </div>
+      </div>
 
-              {currentLevel > 0 && (
-                <div className="inline-flex items-center gap-1.5 px-2.5 py-1 bg-white/90 rounded-lg border border-purple-200 text-xs font-bold text-purple-900 shrink-0 self-start sm:self-auto">
-                  <span>Diferença para hoje:</span>
-                  <span className="text-rose-600 font-black">
-                    +{Math.max(0, selectedFlood.level - currentLevel).toFixed(2)} m
+      {/* 3. Grandes Cheias Históricas do Rio Negro */}
+      <div className="bg-white rounded-2xl border border-slate-200/90 p-4 sm:p-5 shadow-xs space-y-4">
+        <div className="flex items-center gap-2 pb-2 border-b border-slate-100">
+          <div className="p-2 rounded-lg bg-purple-100 text-purple-700 shrink-0">
+            <BookOpen className="h-4.5 w-4.5" />
+          </div>
+          <div>
+            <h3 className="text-sm sm:text-base font-bold text-slate-900 leading-tight">
+              Grandes Cheias Históricas do Rio Negro
+            </h3>
+            <p className="text-[11px] text-slate-500 font-medium">
+              Conheça os eventos que marcaram a região de Rio Negro (PR) e Mafra (SC)
+            </p>
+          </div>
+        </div>
+
+        <div className="space-y-3">
+          {HISTORICAL_FLOOD_PRESETS.map((preset) => (
+            <div
+              key={preset.year}
+              className="p-3.5 rounded-xl border border-slate-200/80 bg-gradient-to-r from-slate-50/80 to-white hover:border-purple-200 transition-colors"
+            >
+              <div className="flex items-start gap-3">
+                <div className="flex flex-col items-center shrink-0">
+                  <span className="text-[10px] font-black text-purple-600 bg-purple-50 px-1.5 py-0.5 rounded-md border border-purple-200">
+                    {preset.rank}
                   </span>
+                  <span className="text-lg sm:text-xl font-black text-slate-900 mt-1 leading-none">
+                    {preset.level.toFixed(2)}
+                  </span>
+                  <span className="text-[10px] font-bold text-slate-400">metros</span>
                 </div>
-              )}
-            </div>
-
-            {/* Status das Pontes nessa Cota */}
-            <div className="space-y-1.5 pt-1 border-t border-purple-200/70">
-              <span className="text-[10px] font-bold text-purple-900 uppercase tracking-wider block">
-                Impacto nas Pontes Intermunicipais:
-              </span>
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                {simulatedBridges.map((b) => (
-                  <div
-                    key={b.name}
-                    className={`p-2 rounded-lg text-xs font-bold flex items-center justify-between border ${
-                      b.isBlocked
-                        ? 'bg-rose-50 border-rose-200 text-rose-800'
-                        : 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                    }`}
-                  >
-                    <div className="truncate">
-                      <span className="block truncate leading-tight">{b.name}</span>
-                      <span className="text-[10px] opacity-75">{b.fullDescription}</span>
-                    </div>
-                    {b.isBlocked ? (
-                      <XCircle className="h-4 w-4 text-rose-600 shrink-0 ml-1" />
-                    ) : (
-                      <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0 ml-1" />
-                    )}
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            {/* Bairros Atingidos */}
-            {affectedNeighborhoods.length > 0 && (
-              <div className="space-y-1 pt-1">
-                <span className="text-[10px] font-bold text-purple-900 uppercase tracking-wider block">
-                  Bairros e Vias Atingidas ({affectedNeighborhoods.length}):
-                </span>
-                <div className="flex flex-wrap gap-1 max-h-20 overflow-y-auto">
-                  {affectedNeighborhoods.map((n) => (
-                    <span
-                      key={n.id}
-                      className="inline-flex items-center gap-1 text-[10.5px] font-bold bg-white text-purple-900 border border-purple-200 px-2 py-0.5 rounded-md"
-                    >
-                      <MapPin className="h-2.5 w-2.5 text-purple-600" />
-                      {n.name}
+                <div className="flex-1 min-w-0">
+                  <div className="flex flex-wrap items-baseline gap-2">
+                    <h4 className="text-sm font-bold text-slate-900">
+                      {preset.shortLabel}
+                    </h4>
+                    <span className="text-[10.5px] font-semibold text-slate-400">
+                      {preset.date}
                     </span>
-                  ))}
+                  </div>
+                  <p className="text-xs text-slate-600 font-medium mt-1 leading-relaxed">
+                    {preset.description}
+                  </p>
+                  {/* Bridges status for this flood level */}
+                  <div className="flex flex-wrap gap-1.5 mt-2">
+                    {BRIDGES_DATA.map((b) => (
+                      <span
+                        key={b.name}
+                        className={`text-[10px] font-bold px-2 py-0.5 rounded-md border ${
+                          preset.level >= b.threshold
+                            ? 'bg-rose-50 text-rose-700 border-rose-200'
+                            : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                        }`}
+                      >
+                        {b.name} {preset.level >= b.threshold ? '🚫' : '✅'}
+                      </span>
+                    ))}
+                  </div>
                 </div>
               </div>
-            )}
-          </div>
-        ) : (
-          <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/80 flex items-center gap-2 text-xs text-slate-500">
-            <Info className="h-4 w-4 text-slate-400 shrink-0" />
-            <span>
-              Clique em qualquer uma das <strong>grandes cheias acima</strong> para traçar a linha correspondente no gráfico e analisar o impacto nas pontes.
-            </span>
-          </div>
-        )}
+            </div>
+          ))}
+        </div>
       </div>
     </div>
   );
