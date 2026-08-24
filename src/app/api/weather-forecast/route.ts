@@ -148,15 +148,15 @@ export async function GET(request: Request) {
       }
     }
 
-    // Ponto de conexão ("Hoje / Agora")
-    const today = new Date();
-    const todayFormatted = `${String(today.getDate()).padStart(2, '0')}/${String(today.getMonth() + 1).padStart(2, '0')}`;
+    // Ponto de conexão ("Hoje / Agora" - ancorado na última leitura)
+    const referenceDate = latestReading && latestReading.date ? new Date(latestReading.date) : new Date();
+    const todayFormatted = `${String(referenceDate.getDate()).padStart(2, '0')}/${String(referenceDate.getMonth() + 1).padStart(2, '0')}`;
     
     // Se o último ponto observado não for hoje, insere o ponto de transição
     const lastPoint = chartData[chartData.length - 1];
     if (!lastPoint || lastPoint.dateFormatted !== todayFormatted) {
       chartData.push({
-        date: today.toISOString().split('T')[0],
+        date: referenceDate.toISOString().split('T')[0],
         dateFormatted: todayFormatted,
         isObserved: true,
         isForecast: true,
@@ -206,10 +206,13 @@ export async function GET(request: Request) {
     // Cria o array exclusivo para o gráfico horário (Todo o dia de Hoje: 00:00 às 23:00)
     const hourlyChartData: CombinedChartPoint[] = [];
     
-    const currentLocalStr = today.toLocaleString('sv-SE', { timeZone: 'America/Sao_Paulo' }).replace(' ', 'T').substring(0, 16);
+    let currentLocalStr = new Date().toLocaleString('sv-SE', { timeZone: 'America/Sao_Paulo' }).replace(' ', 'T').substring(0, 16);
+    if (latestReading && latestReading.date) {
+      currentLocalStr = latestReading.date.replace(' ', 'T').substring(0, 16);
+    }
     const currentDateStr = currentLocalStr.split('T')[0];
 
-    // 1. Horas passadas do dia atual (00:00 até a hora anterior ao Agora)
+    // 1. Horas passadas do dia atual (00:00 até a hora da última leitura)
     const currentHourNum = parseInt(currentLocalStr.substring(11, 13), 10);
     
     for (let h = 0; h <= currentHourNum; h++) {
@@ -218,24 +221,27 @@ export async function GET(request: Request) {
       
       // Encontra o nível observado real
       const pastPoints = cleanedRiver.filter(p => p.date.substring(0, 16) <= timeStr);
-      const lastPoint = pastPoints.length > 0 ? pastPoints[pastPoints.length - 1] : { level: currentLevel };
+      const lastPointForHour = pastPoints.length > 0 ? pastPoints[pastPoints.length - 1] : { level: currentLevel };
       
       // Busca a chuva do modelo meteorológico para esta hora
       const weatherHour = weatherData.hourly.find(w => w.time.startsWith(timeStr));
       const hourRain = weatherHour ? weatherHour.precipitation : 0;
+
+      // Não adiciona ponto de hora cheia se coincidir exatamente com a última leitura (evita duplicidade no 'Agora')
+      if (timeStr === currentLocalStr) continue;
 
       hourlyChartData.push({
         date: timeStr,
         dateFormatted: `${hourStr}:00`,
         isObserved: true,
         isForecast: false,
-        observedLevel: lastPoint.level,
-        level: lastPoint.level,
+        observedLevel: lastPointForHour.level,
+        level: lastPointForHour.level,
         rain: hourRain,
       });
     }
 
-    // 2. Ponto de intersecção "Agora"
+    // 2. Ponto de intersecção "Agora" (Última Leitura)
     hourlyChartData.push({
       date: currentLocalStr,
       dateFormatted: 'Agora',
@@ -256,7 +262,7 @@ export async function GET(request: Request) {
         // Ignora se não for de hoje
         if (!h.time.startsWith(currentDateStr)) continue;
         
-        // Ignora as horas que já passaram (ou a hora atual, já coberta por 'Agora')
+        // Ignora as horas que já passaram (ou a hora da última leitura, já coberta por 'Agora')
         if (h.time <= currentLocalStr) continue;
 
         hourlyChartData.push({
