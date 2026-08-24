@@ -21,7 +21,7 @@ import type { RiskLevel } from '@/lib/constants';
 import type { WeatherForecastResponse } from '@/lib/weather-api';
 import type { HydrologicalProjectionResult } from '@/lib/hydrological-forecast';
 import type { CombinedChartPoint } from '@/app/api/weather-forecast/route';
-import { CloudRain, BarChart3, ShieldAlert, Sparkles } from 'lucide-react';
+import { CloudRain, BarChart3, ShieldAlert, Sparkles, Info } from 'lucide-react';
 
 interface RiverDataPoint {
   date: string;
@@ -339,24 +339,11 @@ export default function DashboardPage() {
 
           {forecastData && forecastData.success ? (
             <>
-              {/* 1. Visão Geral dos 7 Dias no Topo (Cards Diários com Previsão e Risco) */}
-              <ForecastDailyCards
-                weather={forecastData.weather}
-                projection={forecastData.projection}
-              />
-
-              {/* 2. Sensores Físicos e Fatores Agravantes do Modelo */}
-              <AggravatingFactorsCard 
-                precip7Days={forecastData.weather.totalForecastRain7Days}
-                soilMoisture={forecastData.soilMoisture}
-                riverTrendRate={trend.rate}
-              />
-
-              {/* 3. Gráfico de Previsão Horária Contínua com Filtros Rápidos */}
+              {/* 1. Gráfico de Projeção Horária Contínua (Curto Prazo) */}
               <ForecastTrendChart
                 data={filteredHourlyData}
                 projection={forecastData.projection}
-                title="Previsão Contínua (Curto Prazo)"
+                title="Projeção Contínua (Curto Prazo)"
                 subtitle="Evolução suave do nível hora-a-hora"
                 rightAction={
                   <div className="inline-flex bg-slate-100 p-1 rounded-xl shadow-xs border border-slate-200">
@@ -367,19 +354,32 @@ export default function DashboardPage() {
                 }
               />
 
-              {/* 4. Módulo de Alerta de Impacto Direto nas Vias/Bairros */}
+              {/* 2. Módulo de Alerta de Impacto Direto nas Vias/Bairros */}
               <ImpactTimeline 
                 hourlyData={forecastData.hourlyChartData || []}
                 dailyData={forecastData.chartData || []}
                 currentLevel={currentLevel}
               />
 
-              {/* 5. Gráfico de Tendência Futura Completo (7 Dias) */}
+              {/* 3. Gráfico de Tendência Futura Completo (7 Dias) */}
               <ForecastTrendChart
                 data={forecastData.chartData}
                 projection={forecastData.projection}
-                title="Previsão de Nível & Tendência (Próximos 7 Dias)"
+                title="Projeção de Nível & Tendência (Próximos 7 Dias)"
                 subtitle="Integração do nível observado com previsão meteorológica e faixas de incerteza"
+              />
+
+              {/* 4. Visão Geral dos 7 Dias (Cards Diários com Previsão e Risco) */}
+              <ForecastDailyCards
+                weather={forecastData.weather}
+                projection={forecastData.projection}
+              />
+
+              {/* 5. Sensores Físicos e Fatores Agravantes do Modelo (Técnico) */}
+              <AggravatingFactorsCard 
+                precip7Days={forecastData.weather.totalForecastRain7Days}
+                soilMoisture={forecastData.soilMoisture}
+                riverTrendRate={trend.rate}
               />
             </>
           ) : (
@@ -396,6 +396,16 @@ export default function DashboardPage() {
               Volume de Chuva Recente nas Estações
             </h3>
             <PrecipitationChart data={precipData?.data ?? []} />
+          </div>
+
+          {/* Aviso sobre o Algoritmo e Margem de Erro */}
+          <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 flex items-start gap-3 text-xs text-slate-500 mt-2">
+            <Info className="h-4 w-4 text-slate-400 shrink-0 mt-0.5" />
+            <p className="leading-relaxed">
+              <strong className="text-slate-700 font-bold block mb-1">Sobre as projeções apresentadas:</strong>
+              Utilizamos um modelo hidrológico algorítmico que avalia a chuva prevista, a inércia do rio e a umidade do solo para projetar o comportamento das águas. 
+              Por se tratar de uma simulação preditiva, <strong>existe uma margem de erro possível</strong>. O objetivo é fornecer estimativas baseadas em dados para antecipar o cenário e auxiliar na prevenção, mas não representam certezas absolutas.
+            </p>
           </div>
         </div>
       )}

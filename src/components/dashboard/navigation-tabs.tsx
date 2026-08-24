@@ -44,8 +44,8 @@ export default function NavigationTabs({
     },
     {
       id: 'forecast',
-      label: 'Previsão 7 Dias',
-      shortLabel: 'Previsão',
+      label: 'Projeção (7 Dias)',
+      shortLabel: 'Projeção',
       icon: CloudRain,
     },
     {
