@@ -50,6 +50,7 @@ export const metadata: Metadata = {
 };
 
 import Image from "next/image";
+import AnimatedLogo from "@/components/animated-logo";
 import InstallPWABanner from "@/components/dashboard/install-pwa-banner";
 import { Analytics } from "@vercel/analytics/react";
 import { SpeedInsights } from "@vercel/speed-insights/next";
@@ -67,14 +68,7 @@ export default function RootLayout({
           <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-3.5 flex items-center justify-between">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 rounded-xl overflow-hidden shadow-sm border border-slate-200 bg-white shrink-0 flex items-center justify-center">
-                <Image
-                  src="/logo.png"
-                  alt="Logo RioMafra Alerta - Ponte Metálica e Prevenção"
-                  width={40}
-                  height={40}
-                  className="w-full h-full object-cover"
-                  priority
-                />
+                <AnimatedLogo className="w-full h-full" isAnimating={false} />
               </div>
               <div>
                 <div className="flex items-center gap-2">
