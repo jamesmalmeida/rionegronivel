@@ -440,6 +440,7 @@ export default function DashboardPage() {
             }))}
             period={`${period} dias`}
             isLoading={loadingPeriod}
+            currentLevel={currentLevel}
             rightAction={
               <div className="inline-flex bg-slate-100 p-0.5 rounded-xl border border-slate-200 shadow-2xs">
                 {[
@@ -465,7 +466,7 @@ export default function DashboardPage() {
             }
           />
 
-          {/* Simulador de Cotas e Probabilidade Histórica de Enchentes (Gumbel & TR) */}
+          {/* Análise Probabilística e Modelagem de Extremos (Gumbel & TR) */}
           <ReturnPeriod
             table={statsData?.returnPeriodTable ?? []}
             annualMaxima={statsData?.annualMaxima ?? []}
