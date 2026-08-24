@@ -32,8 +32,22 @@ export interface CombinedChartPoint {
   weatherIcon?: string;
 }
 
-export async function GET() {
+let forecastCache: { data: any; timestamp: number } | null = null;
+const FORECAST_CACHE_TTL = 5 * 60 * 1000; // 5 minutos de cache em memória
+
+export async function GET(request: Request) {
   try {
+    const { searchParams } = new URL(request.url);
+    const forceRefresh = searchParams.get('refresh') === 'true';
+
+    if (!forceRefresh && forecastCache && Date.now() - forecastCache.timestamp < FORECAST_CACHE_TTL) {
+      return NextResponse.json(forecastCache.data, {
+        headers: {
+          'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=600',
+        },
+      });
+    }
+
     // 1. Busca previsão meteorológica do Open-Meteo
     const weatherData = await fetchWeatherForecast();
 
@@ -259,7 +273,7 @@ export async function GET() {
       }
     }
 
-    return NextResponse.json({
+    const payload = {
       success: true,
       weather: weatherData,
       projection,
@@ -268,6 +282,17 @@ export async function GET() {
       currentLevel,
       soilMoisture: weatherData.currentSoilMoisture,
       lastUpdated: new Date().toISOString(),
+    };
+
+    forecastCache = {
+      data: payload,
+      timestamp: Date.now(),
+    };
+
+    return NextResponse.json(payload, {
+      headers: {
+        'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=600',
+      },
     });
   } catch (error) {
     console.error('[API weather-forecast] Erro inesperado:', error);

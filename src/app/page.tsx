@@ -12,7 +12,6 @@ import ReturnPeriod from '@/components/dashboard/return-period';
 import EmergencyContacts from '@/components/dashboard/emergency-contacts';
 import ForecastTrendChart from '@/components/dashboard/forecast-trend-chart';
 import ForecastDailyCards from '@/components/dashboard/forecast-daily-cards';
-import SkeletonDashboard from '@/components/dashboard/skeleton-dashboard';
 import { DynamicAlertBanner } from '@/components/dashboard/dynamic-alert-banner';
 import AggravatingFactorsCard from '@/components/dashboard/aggravating-factors-card';
 import ImpactTimeline from '@/components/dashboard/impact-timeline';
@@ -75,6 +74,14 @@ interface ForecastApiResponse {
   lastUpdated: string;
 }
 
+const STORAGE_KEYS = {
+  RIVER: 'riomafra_cache_river',
+  PRECIP: 'riomafra_cache_precip',
+  STATS: 'riomafra_cache_stats',
+  FORECAST: 'riomafra_cache_forecast',
+  LAST_FETCH: 'riomafra_cache_last_fetch',
+};
+
 export default function DashboardPage() {
   const [activeTab, setActiveTab] = useState<TabId>('live');
   const [riverData, setRiverData] = useState<RiverResponse | null>(null);
@@ -85,56 +92,82 @@ export default function DashboardPage() {
   const [periodCache, setPeriodCache] = useState<Record<string, RiverResponse>>({});
   const [loadingPeriod, setLoadingPeriod] = useState(false);
   const [hourlyFilter, setHourlyFilter] = useState<'day' | '12' | '24' | '48'>('day');
-  const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [lastFetch, setLastFetch] = useState<string>('');
 
-  // Busca todos os módulos principais do sistema
+  // Busca todos os módulos principais de forma progressiva e paralela
   const fetchAllData = useCallback(async (forceRefresh = false) => {
-    try {
-      const refreshParam = forceRefresh ? '&refresh=true' : '';
-      const [riverRes, precipRes, statsRes, forecastRes] = await Promise.allSettled([
-        fetch(`/api/river-data?days=${period}${refreshParam}`),
-        fetch('/api/precipitation'),
-        fetch('/api/statistics'),
-        fetch('/api/weather-forecast'),
-      ]);
+    const refreshParam = forceRefresh ? '&refresh=true' : '';
+    const nowIso = new Date().toISOString();
+    setLastFetch(nowIso);
 
-      if (riverRes.status === 'fulfilled' && riverRes.value.ok) {
-        const riverJson: RiverResponse = await riverRes.value.json();
-        setRiverData(riverJson);
-        setPeriodCache((prev) => ({ ...prev, [period]: riverJson }));
-      }
-      if (precipRes.status === 'fulfilled' && precipRes.value.ok) {
-        setPrecipData(await precipRes.value.json());
-      }
-      if (statsRes.status === 'fulfilled' && statsRes.value.ok) {
-        setStatsData(await statsRes.value.json());
-      }
-      if (forecastRes.status === 'fulfilled' && forecastRes.value.ok) {
-        setForecastData(await forecastRes.value.json());
-      }
+    // 1. River Data (Prioridade Máxima: Nível em tempo real)
+    fetch(`/api/river-data?days=${period}${refreshParam}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: RiverResponse | null) => {
+        if (data) {
+          setRiverData(data);
+          setPeriodCache((prev) => ({ ...prev, [period]: data }));
+          try {
+            localStorage.setItem(STORAGE_KEYS.RIVER, JSON.stringify(data));
+          } catch (_) {}
+        }
+      })
+      .catch((err) => console.error('Erro ao buscar river-data:', err));
 
-      setLastFetch(new Date().toISOString());
-    } catch (err) {
-      console.error('Erro ao carregar dados:', err);
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
-    }
+    // 2. Previsão e Projeção do Tempo
+    fetch(`/api/weather-forecast${forceRefresh ? '?refresh=true' : ''}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: ForecastApiResponse | null) => {
+        if (data) {
+          setForecastData(data);
+          try {
+            localStorage.setItem(STORAGE_KEYS.FORECAST, JSON.stringify(data));
+          } catch (_) {}
+        }
+      })
+      .catch((err) => console.error('Erro ao buscar weather-forecast:', err));
+
+    // 3. Precipitação
+    fetch(`/api/precipitation${forceRefresh ? '?refresh=true' : ''}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: PrecipResponse | null) => {
+        if (data) {
+          setPrecipData(data);
+          try {
+            localStorage.setItem(STORAGE_KEYS.PRECIP, JSON.stringify(data));
+          } catch (_) {}
+        }
+      })
+      .catch((err) => console.error('Erro ao buscar precipitation:', err));
+
+    // 4. Estatísticas Históricas e Período de Retorno
+    fetch(`/api/statistics${forceRefresh ? '?refresh=true' : ''}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: StatsResponse | null) => {
+        if (data) {
+          setStatsData(data);
+          try {
+            localStorage.setItem(STORAGE_KEYS.STATS, JSON.stringify(data));
+          } catch (_) {}
+        }
+      })
+      .catch((err) => console.error('Erro ao buscar statistics:', err))
+      .finally(() => {
+        setRefreshing(false);
+      });
   }, [period]);
 
   // Troca de período do histórico com cache em memória (instantâneo se já visitado)
   const handlePeriodChange = useCallback(async (newPeriod: string) => {
     setPeriod(newPeriod);
 
-    // 1. Se já está no cache da sessão, recupera instantaneamente (0 ms)
+    // Se já está no cache da sessão, recupera instantaneamente (0 ms)
     if (periodCache[newPeriod]) {
       setRiverData(periodCache[newPeriod]);
       return;
     }
 
-    // 2. Se não estiver no cache, busca apenas essa série na API
     setLoadingPeriod(true);
     try {
       const res = await fetch(`/api/river-data?days=${newPeriod}`);
@@ -152,76 +185,55 @@ export default function DashboardPage() {
 
   const handleManualRefresh = useCallback(() => {
     setRefreshing(true);
-    setPeriodCache({}); // Limpa o cache para forçar atualização completa da ANA
+    setPeriodCache({}); // Limpa o cache para forçar atualização completa
     fetchAllData(true);
   }, [fetchAllData]);
 
+  // Hidratação Instantânea no Mount via Cache Local (0 ms) + Fetch em Segundo Plano
   useEffect(() => {
-    let isMounted = true;
-
-    const load = async () => {
-      try {
-        const [riverRes, precipRes, statsRes, forecastRes] = await Promise.allSettled([
-          fetch(`/api/river-data?days=${period}`),
-          fetch('/api/precipitation'),
-          fetch('/api/statistics'),
-          fetch('/api/weather-forecast'),
-        ]);
-
-        if (!isMounted) return;
-
-        if (riverRes.status === 'fulfilled' && riverRes.value.ok) {
-          const data = await riverRes.value.json();
-          if (isMounted) {
-            setRiverData(data);
-            setPeriodCache((prev) => ({ ...prev, [period]: data }));
-          }
-        }
-        if (precipRes.status === 'fulfilled' && precipRes.value.ok) {
-          const data = await precipRes.value.json();
-          if (isMounted) setPrecipData(data);
-        }
-        if (statsRes.status === 'fulfilled' && statsRes.value.ok) {
-          const data = await statsRes.value.json();
-          if (isMounted) setStatsData(data);
-        }
-        if (forecastRes.status === 'fulfilled' && forecastRes.value.ok) {
-          const data = await forecastRes.value.json();
-          if (isMounted) setForecastData(data);
-        }
-
-        if (isMounted) setLastFetch(new Date().toISOString());
-      } catch (err) {
-        console.error('Erro ao carregar dados:', err);
-      } finally {
-        if (isMounted) {
-          setLoading(false);
-          setRefreshing(false);
-        }
+    // 1. Carrega dados do cache local imediatamente para exibição em 0ms
+    try {
+      const cachedRiver = localStorage.getItem(STORAGE_KEYS.RIVER);
+      if (cachedRiver) {
+        const parsed = JSON.parse(cachedRiver);
+        setRiverData(parsed);
+        setPeriodCache((prev) => ({ ...prev, [period]: parsed }));
       }
-    };
 
-    load();
-    const interval = setInterval(load, 15 * 60 * 1000); // Atualiza a cada 15 minutos
-    
-    // Atualiza automaticamente quando o usuário voltar para o aplicativo (foco na tela)
+      const cachedForecast = localStorage.getItem(STORAGE_KEYS.FORECAST);
+      if (cachedForecast) setForecastData(JSON.parse(cachedForecast));
+
+      const cachedPrecip = localStorage.getItem(STORAGE_KEYS.PRECIP);
+      if (cachedPrecip) setPrecipData(JSON.parse(cachedPrecip));
+
+      const cachedStats = localStorage.getItem(STORAGE_KEYS.STATS);
+      if (cachedStats) setStatsData(JSON.parse(cachedStats));
+    } catch (_) {}
+
+    // 2. Dispara atualização de rede imediatamente em segundo plano
+    fetchAllData(false);
+
+    // 3. Atualização periódica a cada 10 minutos
+    const interval = setInterval(() => {
+      fetchAllData(false);
+    }, 10 * 60 * 1000);
+
+    // 4. Atualiza automaticamente quando o usuário voltar para o aplicativo (foco na tela)
     const handleVisibilityChange = () => {
-      if (document.visibilityState === 'visible' && isMounted) {
-        load();
+      if (document.visibilityState === 'visible') {
+        fetchAllData(false);
       }
     };
-    
-    // Adiciona os ouvintes de evento
+
     document.addEventListener('visibilitychange', handleVisibilityChange);
     window.addEventListener('focus', handleVisibilityChange);
 
     return () => {
-      isMounted = false;
       clearInterval(interval);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('focus', handleVisibilityChange);
     };
-  }, []); // Carrega uma vez e roda em intervalo (trocas de período são gerenciadas pelo handlePeriodChange)
+  }, [fetchAllData, period]);
 
   const currentLevel = riverData?.latest?.level ?? forecastData?.currentLevel ?? 0;
   const trend = riverData?.trend ?? { rate: 0, direction: 'stable' as const };
@@ -238,8 +250,6 @@ export default function DashboardPage() {
           ]?.date ?? '',
       }
     : { level: 0, date: '' };
-
-
 
   const precips = precipData?.data ?? [];
   const last24h = precips.slice(-1);
@@ -266,10 +276,6 @@ export default function DashboardPage() {
 
   // Filtra o gráfico horário com base na seleção
   const filteredHourlyData = forecastData?.hourlyChartData || [];
-
-  if (loading) {
-    return <SkeletonDashboard />;
-  }
 
   return (
     <div className="pb-8">

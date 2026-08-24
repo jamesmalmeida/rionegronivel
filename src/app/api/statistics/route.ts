@@ -28,8 +28,22 @@ export interface StatisticsApiResponse {
   };
 }
 
-export async function GET() {
+let statsCache: { data: StatisticsApiResponse; timestamp: number } | null = null;
+const STATS_CACHE_TTL = 30 * 60 * 1000; // 30 minutos de cache em memória
+
+export async function GET(request: Request) {
   try {
+    const { searchParams } = new URL(request.url);
+    const forceRefresh = searchParams.get('refresh') === 'true';
+
+    if (!forceRefresh && statsCache && Date.now() - statsCache.timestamp < STATS_CACHE_TTL) {
+      return NextResponse.json(statsCache.data, {
+        headers: {
+          'Cache-Control': 'public, s-maxage=1800, stale-while-revalidate=3600',
+        },
+      });
+    }
+
     // 1. Carrega a série histórica consolidada local (1930 a 2025)
     const annualList: HistoricalAnnualMax[] = [...HISTORICAL_ANNUAL_MAXIMA];
 
@@ -91,7 +105,16 @@ export async function GET() {
       },
     };
 
-    return NextResponse.json(responseData);
+    statsCache = {
+      data: responseData,
+      timestamp: Date.now(),
+    };
+
+    return NextResponse.json(responseData, {
+      headers: {
+        'Cache-Control': 'public, s-maxage=1800, stale-while-revalidate=3600',
+      },
+    });
   } catch (error) {
     console.error('[API statistics] Erro inesperado no cálculo estatístico:', error);
 
@@ -104,6 +127,10 @@ export async function GET() {
       returnPeriodTable,
       annualMaxima: fallbackList,
       gumbelParams,
+    }, {
+      headers: {
+        'Cache-Control': 'public, s-maxage=1800, stale-while-revalidate=3600',
+      },
     });
   }
 }

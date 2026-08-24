@@ -83,11 +83,18 @@ export async function GET(request: Request) {
     const now = Date.now();
     const cached = riverCache.get(days);
     if (!forceRefresh && cached && now - cached.timestamp < CACHE_TTL_MS) {
-      return NextResponse.json({
-        data: cached.data,
-        latest: cached.latest,
-        trend: cached.trend,
-      });
+      return NextResponse.json(
+        {
+          data: cached.data,
+          latest: cached.latest,
+          trend: cached.trend,
+        },
+        {
+          headers: {
+            'Cache-Control': 'public, s-maxage=120, stale-while-revalidate=300',
+          },
+        }
+      );
     }
 
     const endDate = new Date();
@@ -144,7 +151,11 @@ export async function GET(request: Request) {
       });
     }
 
-    return NextResponse.json(responsePayload);
+    return NextResponse.json(responsePayload, {
+      headers: {
+        'Cache-Control': 'public, s-maxage=120, stale-while-revalidate=300',
+      },
+    });
   } catch (error) {
     console.error('[API river-data] Erro crítico no endpoint, gerando dados de contingência:', error);
 
@@ -158,6 +169,10 @@ export async function GET(request: Request) {
       trend: {
         rate: trendResult.rateOfChange,
         direction: trendResult.direction,
+      },
+    }, {
+      headers: {
+        'Cache-Control': 'public, s-maxage=120, stale-while-revalidate=300',
       },
     });
   }

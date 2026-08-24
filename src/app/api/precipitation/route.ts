@@ -57,12 +57,25 @@ function formatAnaDate(date: Date): string {
   return `${day}/${month}/${year}`;
 }
 
+const precipCache = new Map<number, { data: PrecipitationPoint[]; timestamp: number }>();
+const PRECIP_CACHE_TTL = 5 * 60 * 1000; // 5 minutos de cache em memória
+
 export async function GET(request: Request) {
   try {
     const { searchParams } = new URL(request.url);
     const daysParam = searchParams.get('days');
     const parsedDays = parseInt(daysParam || '14', 10);
     const days = isNaN(parsedDays) || parsedDays <= 0 ? 14 : Math.min(parsedDays, 90);
+    const forceRefresh = searchParams.get('refresh') === 'true';
+
+    const cached = precipCache.get(days);
+    if (!forceRefresh && cached && Date.now() - cached.timestamp < PRECIP_CACHE_TTL) {
+      return NextResponse.json({ data: cached.data }, {
+        headers: {
+          'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=600',
+        },
+      });
+    }
 
     const endDate = new Date();
     const startDate = new Date(endDate.getTime() - days * 24 * 60 * 60 * 1000);
@@ -111,14 +124,29 @@ export async function GET(request: Request) {
       rainPoints = generateMockPrecipitationData(days);
     }
 
+    if (rainPoints.length > 0) {
+      precipCache.set(days, {
+        data: rainPoints,
+        timestamp: Date.now(),
+      });
+    }
+
     return NextResponse.json({
       data: rainPoints,
+    }, {
+      headers: {
+        'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=600',
+      },
     });
   } catch (error) {
     console.error('[API precipitation] Erro crítico no endpoint, gerando dados de contingência:', error);
     const fallbackData = generateMockPrecipitationData(14);
     return NextResponse.json({
       data: fallbackData,
+    }, {
+      headers: {
+        'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=600',
+      },
     });
   }
 }

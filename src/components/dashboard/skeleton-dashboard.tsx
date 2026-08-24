@@ -5,14 +5,14 @@ import AnimatedLogo from '@/components/animated-logo';
 export default function SkeletonDashboard() {
   return (
     <div className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-slate-50">
-      <div className="w-32 h-32 mb-6 shadow-2xl rounded-3xl overflow-hidden border-4 border-white">
-        <AnimatedLogo className="w-full h-full" isAnimating={true} />
+      <div className="w-24 h-24 mb-4 shadow-md rounded-2xl overflow-hidden border border-slate-200 bg-white">
+        <AnimatedLogo className="w-full h-full" isAnimating={false} />
       </div>
-      <h2 className="text-xl font-black text-slate-900 tracking-tight animate-pulse">
+      <h2 className="text-lg font-bold text-slate-900 tracking-tight">
         RioMafra Alerta
       </h2>
-      <p className="text-sm text-slate-500 font-medium mt-2">
-        Avaliando nível do rio...
+      <p className="text-xs text-slate-500 font-medium mt-1">
+        Carregando informações...
       </p>
     </div>
   );

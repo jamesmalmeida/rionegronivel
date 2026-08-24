@@ -7,8 +7,8 @@ export default function manifest(): MetadataRoute.Manifest {
     description: 'Monitoramento e alerta de enchentes em Rio Negro (PR) e Mafra (SC).',
     start_url: '/',
     display: 'standalone',
-    background_color: '#091428',
-    theme_color: '#091428',
+    background_color: '#F8FAFC',
+    theme_color: '#FFFFFF',
     icons: [
       {
         src: '/icon-192.png',
