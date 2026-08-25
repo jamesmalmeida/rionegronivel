@@ -135,7 +135,10 @@ export default function SimulatorPage() {
     const [d, m] = dayData.date.split('/');
     const dateStr = `${year}-${monthMap[m]}-${d}`;
 
-    const future = [{ date: dateStr, rain: dayData.rain, temp: 15, et0: 2.5 }];
+    const future = [];
+    for (let i = 0; i < 7; i++) {
+        future.push({ date: dateStr, rain: i === 0 ? dayData.rain : 0, temp: 15, et0: 2.5 });
+    }
     const predictions = lstmPredictLevels(lstmPast.current, future);
     const predictedLevel = Number(predictions[0].toFixed(2));
 
