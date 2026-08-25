@@ -54,16 +54,15 @@ export interface HydrologicalProjectionResult {
 /**
  * Kernel de propagação hidrológica (tempo de concentração da bacia):
  * O estudo (pág. 106) aponta que a ascensão dura em média 7 a 15 dias devido ao longo percurso e pouca declividade.
- * Portanto, o pico do impacto de uma chuva ocorre ao longo de vários dias, não imediatamente.
- * Dia 0 (mesmo dia): 5%
- * Dia +1: 15%
- * Dia +2: 25%
- * Dia +3: 25%
- * Dia +4: 15%
- * Dia +5: 10%
- * Dia +6: 5%
+/**
+ * Fatores de retardo geográfico da água.
+ * Tempo de propagação na bacia.
  */
-const HYDROGRAPH_WEIGHTS = [0.05, 0.15, 0.25, 0.25, 0.15, 0.10, 0.05];
+const HYDROGRAPH_WEIGHTS = [0.40, 0.30, 0.15, 0.10, 0.05];
+const BASIN_SCALE_COEF = 4.5;
+const RECESSION_K = 0.90;
+const Q_COEF = 23;
+const Q_EXP = 1.38;
 
 /**
  * Calcula a projeção hidrológica contínua e a probabilidade de enchente para os próximos 7 dias.
@@ -81,34 +80,31 @@ export function calculateHydrologicalForecast(
   const nDays = forecastDaily.length;
 
   // Método SCS-CN (Soil Conservation Service - Curve Number) para calcular o escoamento superficial (Runoff)
-  // CN varia entre ~50 (solo muito seco) a ~95 (solo saturado)
   const curveNumber = Math.min(98, Math.max(50, 45 + (soilMoisture * 110)));
   const S_storage = (25400 / curveNumber) - 254; // Retenção potencial máxima (mm)
-  const Ia = 0.2 * S_storage; // Abstração inicial (perdas por interceptação e infiltração antes do escoamento)
-  
-  // Fator de calibração: metros de elevação do rio por mm de escoamento efetivo (Runoff)
-  const RUNOFF_TO_LEVEL_COEF = 0.13; 
+  const Ia = 0.2 * S_storage; // Abstração inicial 
 
-  // Calcula a matriz de contribuição de chuva por dia com retardo (convolução hidrológica)
+  // Calcula a matriz de contribuição de chuva por dia com retardo (convolução hidrológica em m³/s)
   const rainContributions = new Array(nDays).fill(0);
 
-  // Considera o efeito residual da chuva recente das últimas 24h usando o SCS-CN
+  // Considera o efeito residual da chuva recente das últimas 24h
   let recentPe = 0;
   if (recentRain24h > Ia) {
     recentPe = Math.pow(recentRain24h - Ia, 2) / (recentRain24h + 0.8 * S_storage);
   }
   if (recentPe > 0) {
-    rainContributions[0] += recentPe * 0.4 * RUNOFF_TO_LEVEL_COEF;
+    rainContributions[0] += recentPe * 0.40 * BASIN_SCALE_COEF;
     if (nDays > 1) {
-      rainContributions[1] += recentPe * 0.2 * RUNOFF_TO_LEVEL_COEF;
+      rainContributions[1] += recentPe * 0.30 * BASIN_SCALE_COEF;
     }
   }
 
-  // Propagação da onda de cheia da estação a montante (routing geográfico).
+  // Propagação da onda de cheia da estação a montante.
   if (upstreamTrendRate !== null && Math.abs(upstreamTrendRate) > 0.01 && nDays > 2) {
-    const dailyUpstreamVariation = upstreamTrendRate * 24; 
-    rainContributions[1] += dailyUpstreamVariation * 0.4;
-    rainContributions[2] += dailyUpstreamVariation * 0.3;
+    // Estimativa bruta de impacto na vazão (aproximação direta para m³/s)
+    const dailyUpstreamVariation = upstreamTrendRate * 24 * 15; 
+    rainContributions[1] += dailyUpstreamVariation * 0.6;
+    rainContributions[2] += dailyUpstreamVariation * 0.4;
   }
 
   for (let i = 0; i < nDays; i++) {
@@ -126,39 +122,38 @@ export function calculateHydrologicalForecast(
     for (let w = 0; w < HYDROGRAPH_WEIGHTS.length; w++) {
       const targetDay = i + w;
       if (targetDay < nDays) {
-        rainContributions[targetDay] += Pe * HYDROGRAPH_WEIGHTS[w] * RUNOFF_TO_LEVEL_COEF;
+        rainContributions[targetDay] += Pe * HYDROGRAPH_WEIGHTS[w] * BASIN_SCALE_COEF;
       }
     }
   }
 
   const projectedDays: ProjectedDay[] = [];
-  let runningLevel = safeCurrent;
+  
+  // Transformando cota inicial para vazão m³/s através da Curva-Chave Exponencial Real
+  let runningFlow = Math.max(10, Q_COEF * Math.pow(safeCurrent, Q_EXP));
+
   let maxProjected = safeCurrent;
   let peakDate = forecastDaily[0]?.date || '';
   let peakDayOfWeek = forecastDaily[0]?.dayOfWeek || '';
   let maxFloodProb = 0;
   let maxAlertProb = 0;
 
-  // Nível de base de estiagem do Rio Negro (calibrado conforme média histórica do IAT)
+  // Nível de base de estiagem do Rio Negro
   const BASELINE_RIVER_LEVEL = 1.63;
 
   for (let i = 0; i < nDays; i++) {
     const dayForecast = forecastDaily[i];
 
     if (i === 0) {
-      // Dia 0 é o ponto de partida ("Hoje"). O nível base esperado é a cota atual medida.
-      runningLevel = safeCurrent;
-      const expected = Number(runningLevel.toFixed(2));
-      const minLvl = expected;
-      const maxLvl = expected;
-
+      // Dia 0 é o ponto de partida ("Hoje")
+      const expected = Number(safeCurrent.toFixed(2));
       projectedDays.push({
         date: dayForecast.date,
         dateFormatted: dayForecast.dateFormatted,
         dayOfWeek: dayForecast.dayOfWeek,
         expectedLevel: expected,
-        minLevel: minLvl,
-        maxLevel: maxLvl,
+        minLevel: expected,
+        maxLevel: expected,
         forecastRain: dayForecast.precipitationSum,
         rainProbability: dayForecast.precipitationProbability,
         floodProbability: expected >= RISK_THRESHOLDS.EMERGENCY ? 99 : 0,
@@ -170,35 +165,24 @@ export function calculateHydrologicalForecast(
       continue;
     }
 
-    // 1. Inércia real do rio baseada na tendência recente (m/dia)
-    const actualDailyTrend = recentTrendRate * 24;
+    // 1. Acréscimo hidrológico e recessão física exponencial
+    const inflowRise = Math.max(0, rainContributions[i]);
+    runningFlow = (runningFlow * RECESSION_K) + inflowRise;
 
-    // 2. Recessão natural teórica (quanto o rio deveria cair por escoamento)
-    const excessAboveBase = Math.max(0, runningLevel - BASELINE_RIVER_LEVEL);
-    const theoreticalRecession = excessAboveBase > 0 ? Math.min(0.50, excessAboveBase * 0.035 + 0.02) : 0;
-    const theoreticalTrend = -theoreticalRecession; // Tendência teórica é sempre negativa (esvaziamento)
+    // 2. Transforma de volta para a Cota usando inverso da Curva-Chave H = (Q/23)^(1/1.38)
+    const physicalLevel = Math.max(BASELINE_RIVER_LEVEL, Math.pow(runningFlow / Q_COEF, 1 / Q_EXP));
 
-    // 3. Suavização (Decaimento Exponencial)
-    // O peso da inércia real começa alto no dia 1 e decai para dar lugar à física teórica nos dias seguintes
-    const inertiaWeight = Math.pow(0.65, i); 
-    
-    // Mescla a tendência real com a tendência teórica
-    let baseDailyChange = (actualDailyTrend * inertiaWeight) + (theoreticalTrend * (1 - inertiaWeight));
+    // 3. Suavização Inercial (para os primeiros dias ficarem fiéis à variação real da régua atual)
+    const actualDailyTrend = recentTrendRate * 24; // m/dia
+    const linearLevel = safeCurrent + (actualDailyTrend * i);
+    const inertiaWeight = Math.pow(0.40, i); // Decai rápido para dar lugar à física
 
-    // Proteção: se a tendência real for uma subida muito abrupta e não há chuva nova, ela deve decair mais rápido
-    if (actualDailyTrend > 0 && rainContributions[i] === 0) {
-      baseDailyChange = Math.min(baseDailyChange, actualDailyTrend * Math.pow(0.4, i));
-    }
+    let expected = (linearLevel * inertiaWeight) + (physicalLevel * (1 - inertiaWeight));
+    expected = Math.max(BASELINE_RIVER_LEVEL, expected);
+    expected = Number(expected.toFixed(2));
 
-    // 4. Acréscimo hidrológico da chuva prevista para hoje
-    const inflowRise = rainContributions[i];
-
-    // Novo nível esperado
-    runningLevel = Math.max(BASELINE_RIVER_LEVEL, runningLevel + baseDailyChange + inflowRise);
-    const expected = Number(runningLevel.toFixed(2));
-
-    // Margem de incerteza (cresce com o horizonte temporal)
-    const uncertainty = Number((0.12 + (i - 1) * 0.07 + (dayForecast.precipitationSum > 15 ? 0.30 : 0.08)).toFixed(2));
+    // Margem de incerteza (cresce com o horizonte temporal e precipitação)
+    const uncertainty = Number((0.15 + (i - 1) * 0.10 + (dayForecast.precipitationSum > 15 ? 0.35 : 0.10)).toFixed(2));
     const minLvl = Number(Math.max(BASELINE_RIVER_LEVEL, expected - uncertainty).toFixed(2));
     const maxLvl = Number((expected + uncertainty * 1.35).toFixed(2));
 
