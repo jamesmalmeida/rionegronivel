@@ -53,7 +53,9 @@ export async function GET(request: Request) {
 
     // 2. Busca telemetria recente do rio para sincronizar com o estado atual
     const endDate = new Date();
-    const startDate = new Date(endDate.getTime() - 4 * 24 * 60 * 60 * 1000); // Últimos 4 dias
+    // Últimos 12 dias: os 3 últimos alimentam o gráfico; todos alimentam o índice de
+    // precipitação antecedente (API) do motor hidrológico (umidade da bacia).
+    const startDate = new Date(endDate.getTime() - 12 * 24 * 60 * 60 * 1000);
 
     const startStr = formatAnaDate(startDate);
     const endStr = formatAnaDate(endDate);
@@ -77,13 +79,30 @@ export async function GET(request: Request) {
     const currentLevel = latestReading ? latestReading.level : 4.85;
     const trendRate = trend ? trend.rateOfChange : 0;
 
-    // Calcula chuva recente acumulada das últimas 24h
+    // Chuva recente (24h) e chuvas diárias antecedentes (ontem, anteontem, ...)
+    // medidas no pluviômetro da própria estação telemétrica.
+    const antecedentDailyRain: number[] = [];
+    let rainTodaySoFar = 0;
     if (cleanedRiver.length > 0) {
       const nowMs = Date.now();
       const last24hPoints = cleanedRiver.filter(
         (p) => nowMs - new Date(p.date).getTime() <= 24 * 60 * 60 * 1000
       );
       recentRain24h = last24hPoints.reduce((acc, p) => acc + (p.precipitation || 0), 0);
+
+      const rainByDay = new Map<string, number>();
+      for (const p of cleanedRiver) {
+        const dayKey = p.date.substring(0, 10); // YYYY-MM-DD (horário local da ANA)
+        rainByDay.set(dayKey, (rainByDay.get(dayKey) || 0) + (p.precipitation || 0));
+      }
+      const todayKey = new Date().toLocaleString('sv-SE', { timeZone: 'America/Sao_Paulo' }).substring(0, 10);
+      rainTodaySoFar = rainByDay.get(todayKey) || 0;
+      for (let d = 1; d <= 12; d++) {
+        const key = new Date(Date.now() - d * 24 * 60 * 60 * 1000)
+          .toLocaleString('sv-SE', { timeZone: 'America/Sao_Paulo' })
+          .substring(0, 10);
+        antecedentDailyRain.push(rainByDay.get(key) || 0);
+      }
     }
 
     // 3. Executa a projeção hidrológica
@@ -93,8 +112,9 @@ export async function GET(request: Request) {
       weatherData.daily,
       recentRain24h,
       weatherData.currentSoilMoisture,
-      0, // upstreamTrendRate
-      weatherData.hourly // forecastHourly
+      0, // upstreamTrendRate (sem estação de montante integrada ainda)
+      weatherData.hourly, // forecastHourly
+      { antecedentDailyRain, rainTodaySoFar }
     );
 
     // 4. Monta a série temporal unificada para o gráfico (Passado observado + Ponto Hoje + Projeção Futura)

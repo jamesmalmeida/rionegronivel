@@ -22,8 +22,8 @@ export default function AggravatingFactorsCard({
 
   // Avaliação do Solo
   const soilPercent = Math.round(soilMoisture * 100);
-  const soilSeverity = soilMoisture > 0.35 ? 'Crítico (Saturado)' : soilMoisture > 0.25 ? 'Atenção' : 'Seguro (Absorvendo)';
-  const soilColor = soilMoisture > 0.35 ? 'text-rose-600 bg-rose-50' : soilMoisture > 0.25 ? 'text-amber-600 bg-amber-50' : 'text-emerald-600 bg-emerald-50';
+  const soilSeverity = soilMoisture > 0.47 ? 'Crítico (Saturado)' : soilMoisture > 0.43 ? 'Atenção' : 'Seguro (Absorvendo)';
+  const soilColor = soilMoisture > 0.47 ? 'text-rose-600 bg-rose-50' : soilMoisture > 0.43 ? 'text-amber-600 bg-amber-50' : 'text-emerald-600 bg-emerald-50';
 
   // Avaliação da Dinâmica da Calha (Rio Negro)
   const isRisingFast = trendRate > 0.05;
@@ -91,7 +91,7 @@ export default function AggravatingFactorsCard({
               </span>
             </div>
             <p className="text-xs text-slate-600">
-              <strong className="text-slate-900">{soilPercent}% de umidade.</strong> {soilMoisture > 0.35 ? 'A terra está saturada; a maior parte da chuva vira enxurrada superficial.' : 'A terra ainda tem capacidade de absorver e infiltrar boa parte do volume.'}
+              <strong className="text-slate-900">{soilPercent}% de umidade.</strong> {soilMoisture > 0.47 ? 'A terra está saturada; a maior parte da chuva vira enxurrada superficial.' : 'A terra ainda tem capacidade de absorver e infiltrar boa parte do volume.'}
             </p>
           </div>
         </div>

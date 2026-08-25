@@ -15,6 +15,14 @@ Monitoramento em tempo real do nível do Rio Negro utilizando dados telemétrico
 - **Gráficos e Estatísticas**: Histórico de cotas, chuvas e cálculo do período de retorno (Gumbel).
 - **PWA**: Instalável no celular e computador como aplicativo nativo.
 
+## Validação do modelo hidrológico
+
+```bash
+npm run backtest
+```
+
+Executa o motor de projeção contra os dados observados de 2026 (`docs/`) e o evento extremo de 2014, comparando com a persistência e reportando MAE/RMSE/viés por horizonte e acertos por limiar. Metodologia, calibração e comparação com a literatura em [docs/ANALISE_MODELO.md](docs/ANALISE_MODELO.md).
+
 ## Executando localmente
 
 ```bash

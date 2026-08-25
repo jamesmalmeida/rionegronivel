@@ -216,138 +216,81 @@ Para garantir **100% de disponibilidade, robustez e velocidade instantânea (0 m
 
 ## 5. Motor de Projeção Hidrológica (Forecast Engine)
 
+> Versão 2 do motor (calibrada por backtest). A análise completa, a confrontação com a
+> literatura e os resultados de validação estão em [docs/ANALISE_MODELO.md](docs/ANALISE_MODELO.md).
+> Reproduza os números com `npm run backtest`.
+
 ### 5.1 Modelo Conceitual
 
-O módulo [hydrological-forecast.ts](src/lib/hydrological-forecast.ts) implementa um **modelo chuva-nível conceitual contínuo** calibrado especificamente para a bacia do Rio Negro com base nos achados de John (2021), integrando 7 módulos físicos e estatísticos:
+O módulo [hydrological-forecast.ts](src/lib/hydrological-forecast.ts) implementa um **modelo chuva-nível conceitual agregado de passo diário**, da família dos modelos de reservatório (Tucci, 2005), com quatro componentes:
 
-1. **Convolução hidrológica com hidrograma unitário de 7 dias** (tempo de concentração estendido).
-2. **Modulação por saturação / umidade do solo** (capacidade de infiltração vs. escoamento superficial).
-3. **Efeito residual de precipitação recente** (chuva acumulada nas últimas 24h).
-4. **Propagação hidrológica de montante** (*hydraulic routing* da onda de cheia de Piên/cabeceiras).
-5. **Recessão natural atenuada** (drenagem gravitacional lenta em direção à cota base de $1{,}63\text{ m}$).
-6. **Inércia da tendência recente** (persistência da taxa horária de subida/descida).
-7. **Cálculo estocástico de probabilidade e bandas de incerteza** ($z\text{-score}$ para cotas de alerta e emergência).
+1. **Estado de umidade da bacia** $w \in [0,1]$ — máximo entre o Índice de Precipitação Antecedente (API), um prior sazonal e a umidade do solo Open-Meteo.
+2. **Geração de escoamento SCS-CN** com $CN$ dinâmico em função de $w$.
+3. **Hidrograma unitário de 4 dias** (convolução) + inércia da onda em trânsito.
+4. **Recessão por reservatório linear** para o nível de base.
 
-### 5.2 Método de Escoamento SCS-CN e Modulação por Umidade do Solo
+Todos os parâmetros estão em `MODEL_PARAMS` (exportado) para permitir recalibração.
 
-Para refletir a física de saturação da bacia, o modelo converte a chuva bruta em **escoamento superficial efetivo (Runoff)** através do método **Curve Number** do *Soil Conservation Service (SCS-CN)* do Departamento de Agricultura dos EUA.
+### 5.2 Umidade da bacia
 
-A API Open-Meteo fornece a **umidade volumétrica do subsolo** da bacia ($\theta_{\text{solo}}$ medida na camada de 7 a 28 cm em $\text{m}^3/\text{m}^3$). A partir desse dado em tempo real, calculamos dinamicamente o parâmetro $CN$ (Curve Number), que varia de $50$ (solo extremamente seco) até $98$ (saturado):
+$$\text{API}_t = 0{,}85\,\text{API}_{t-1} + P_{t-1} \qquad w_{\text{API}} = \min(1,\ \text{API}/60)$$
 
-$$CN = \min\left(98;\; \max(50;\; 45 + \theta_{\text{solo}} \times 110)\right)$$
+$$w = \max\big(w_{\text{API}},\ w_{\text{sazonal}}(\text{mês}),\ 0{,}5\,w_{\text{solo}}\big)$$
 
-A partir do $CN$, calculamos a retenção potencial máxima de água pelo solo ($S$) em mm, e a **Abstração Inicial** ($I_a$), que é a parcela da chuva retida pela vegetação e por infiltração acelerada antes de escoar:
+com $w_{\text{sazonal}} = 1$ em jun–ago, $0{,}6$ em mai/set, $0{,}3$ em abr/out e $0{,}15$ nos demais meses (substitui a evapotranspiração não simulada; em 2026, 49 mm em junho elevaram o rio 3,9 m e 44 mm em março apenas 0,2 m). A umidade do solo Open-Meteo (7–28 cm) é mapeada linearmente de 0,38 → 0 a 0,50 → 1, pois sua faixa observada na bacia é estreita (0,41–0,51 m³/m³).
 
-$$S = \frac{25400}{CN} - 254$$
-$$I_a = 0{,}2 \times S$$
+### 5.3 Escoamento efetivo (SCS-CN)
 
-A precipitação efetiva ($P_e$, ou escoamento superficial - Runoff) é gerada apenas quando a chuva probabilística ($P$) excede a abstração inicial ($I_a$):
+$$CN = 60 + 38\,w \qquad S = \frac{25400}{CN} - 254 \qquad I_a = 0{,}2S$$
 
-$$P_e = \begin{cases} 0 & \text{se } P \le I_a \\ \frac{(P - I_a)^2}{P + 0{,}8 \times S} & \text{se } P > I_a \end{cases}$$
+$$P_e = \begin{cases} 0 & P \le I_a \\ \dfrac{(P - I_a)^2}{P + 0{,}8S} & P > I_a \end{cases}$$
 
-O excesso de precipitação $P_e$ é então multiplicado por um coeficiente de calibração volumétrica $C_v = 0{,}13\text{ m/mm}$, que converte o escoamento gerado na bacia em uma cota correspondente na régua fluviométrica:
+A chuva prevista é ponderada pela probabilidade: $P = P_{\text{bruta}}(0{,}3 + 0{,}7\,p)$. Após cada dia projetado o API é atualizado com a própria chuva prevista, de modo que sequências de dias chuvosos saturam progressivamente a bacia.
 
-| Estado do Solo | Umidade ($\theta_{\text{solo}}$) | $CN$ Resultante | Retenção ($S$) | Dinâmica Hidrológica |
-|---|---|---|---|---|
-| 🟢 **Seco** | $< 0{,}20\text{ m}^3/\text{m}^3$ | $\approx 60$ | $\approx 170\text{ mm}$ | Alta abstração. Chuvas moderadas são totalmente infiltradas; rio sobe pouco. |
-| 🟡 **Médio / Normal** | $\approx 0{,}25\text{ m}^3/\text{m}^3$ | $\approx 72$ | $\approx 98\text{ mm}$ | Resposta hidrológica padrão para a bacia mista. |
-| 🔴 **Saturado** | $> 0{,}35\text{ m}^3/\text{m}^3$ | $> 83$ | $< 50\text{ mm}$ | Solo não infiltra. A chuva vira quase 100% escoamento superficial (enxurrada imediata). |
+### 5.4 Hidrograma unitário e inércia
 
-### 5.3 Kernel de Propagação Hidrológica (Routing na Bacia)
+$$\Delta h_{\text{chuva}}(t) = C_v \sum_{w=0}^{3} P_e(t-w)\,W_w, \qquad W = [0{,}40;\ 0{,}40;\ 0{,}15;\ 0{,}05], \quad C_v = 0{,}05\ \text{m/mm}$$
 
-O modelo distribui o impacto de cada chuva ao longo de 5 dias através do kernel de pesos $W$. A resposta para eventos intensos ocorre muito mais rápido do que estimativas lineares longas, convertendo chuva $P_e$ em Vazão ($m^3/s$) através de uma Constante de Escala da Bacia ($C_{bacia} = 4{,}5$):
+A correlação entre chuva diária e variação de nível em 2026 é 0,56 (lag 0), 0,60 (lag 1) e 0,10 (lag 2): a resposta da bacia até a régua ocorre em 24–48 h. O antigo kernel de 7 dias com pico em +2/+3 atrasava o início das cheias em ~2 dias. A "ascensão de 7–15 dias" de John (2021) mede o intervalo entre cruzar a cota média e o pico em eventos com vários dias de chuva, não o tempo de resposta a uma chuva.
 
-| Defasagem Temporal | Peso ($W_w$) | Dinâmica |
-|---|---|---|
-| **Dia 0** (mesmo dia) | 40% | Resposta rápida do escoamento direto urbano e sub-bacias próximas |
-| **Dia +1** (dia seguinte) | 30% | Pico do aporte dos grandes tributários vizinhos |
-| **Dia +2** | 15% | Chegada do pulso da bacia intermediária |
-| **Dia +3** | 10% | Aporte tardio das cabeceiras distantes |
-| **Dia +4** | 5% | Encerramento do pulso hidrológico direto |
+Inércia (apenas em subida): $I_i = 0{,}5\,\Delta h_{\text{recente}}\,0{,}5^{\,i-1}$, representando a onda ainda em trânsito vinda de montante.
 
-$$Q_{\text{inflow}}(t) = \sum_{w=0}^{4} P_{e}(t-w) \times W_w \times C_{bacia}$$
+### 5.5 Recessão (reservatório linear)
 
-### 5.4 Efeito Residual de Chuvas Recentes (Últimas 24h)
+$$h_{i} = h_b + k\,(h_{i-1} - h_b) + \Delta h_{\text{chuva}}(i) + I_i, \qquad h_b = 0{,}90\ \text{m},\ k = 0{,}86$$
 
-Caso tenha ocorrido precipitação acumulada nas últimas 24h ($P_{\text{24h}}$), o modelo converte essa chuva recente em Runoff efetivo ($P_{e, \text{24h}}$) usando o mesmo método SCS-CN, adicionando sua contribuição residual que ainda está em trânsito pela bacia:
+Em dias sem chuva de 2026, a razão $(h_{t+1}-h_b)/(h_t-h_b)$ foi 0,80–0,88 em todas as faixas de cota. O piso anterior de 1,63 m (cota *média*, não mínima) mantinha a projeção acima do rio real em 25% dos dias e produzia viés de +0,4 m; a recessão anterior (máx. 0,035·excesso + 0,02 m/dia) era 3× mais lenta que a observada.
 
-$$\Delta h_{\text{residual}}(D_0) = P_{e, \text{24h}} \times 0{,}4 \times C_v$$
-$$\Delta h_{\text{residual}}(D_{+1}) = P_{e, \text{24h}} \times 0{,}2 \times C_v$$
+### 5.6 Incerteza e probabilidade
 
-### 5.5 Propagação da Onda de Cheia a Montante (Routing)
+$$\sigma_i = \sigma_{\text{base}}(i)\cdot\min\big(3;\ 1 + 0{,}02\,P_{3d}\big), \qquad \sigma_{\text{base}} = [0{,}24;\ 0{,}42;\ 0{,}51;\ 0{,}57;\ 0{,}62;\ 0{,}65]\ \text{m para } i = 1..6$$
 
-O modelo possui suporte nativo à telemetria de estações de cabeceira (ex: Fragosos / Piên). Quando ativa, a taxa horária de variação $\dot{h}_{\text{montante}}$ (m/h) é convertida para calcular a propagação da onda de montante (*hydraulic routing*) com tempo de viagem de 24h a 48h:
+$\sigma_{\text{base}}$ é o desvio-padrão dos resíduos do backtest de 2026; o fator de chuva reflete que os erros crescem em eventos (em 2014, σ ≈ 1,0–1,5 m). Banda exibida: percentis 10–90 ($\pm 1{,}28\sigma$, com a banda superior alargada em 20% porque os resíduos de subida são maiores).
 
-$$\Delta h_{\text{diário, montante}} = \dot{h}_{\text{montante}} \times 24 \quad [\text{m/dia}]$$
+$$\Pr(h_i \ge h_{\text{crít}}) = 1 - \Phi\!\left(\frac{h_{\text{crít}} - h_i}{1{,}1\,\sigma_i}\right)$$
 
-- **Dia +1 (Amanhã)**: recebe 40% da onda:
-  $$h_{\text{montante}}(D_{+1}) = \Delta h_{\text{diário, montante}} \times 0{,}40$$
-- **Dia +2 (Depois de amanhã)**: recebe 30% da onda:
-  $$h_{\text{montante}}(D_{+2}) = \Delta h_{\text{diário, montante}} \times 0{,}30$$
+com $\Phi$ a função de distribuição Normal padrão (substitui a tabela discreta de z-score anterior).
 
-### 5.6 Chuva Efetiva Ponderada por Certeza Probabilística
+### 5.7 Verificação (chuva observada, "previsão perfeita")
 
-Antes de entrar na equação de abstração inicial do SCS-CN, a precipitação diária bruta prevista ($P_{\text{bruta}}$) é ponderada pela probabilidade meteorológica de ocorrência ($p_{\text{prob}} \in [0, 1]$):
+| Horizonte | MAE modelo (2026) | MAE persistência | Skill | MAE modelo (2014) | MAE persistência | Skill |
+|---|---|---|---|---|---|---|
+| +1 d | 0,145 m | 0,208 m | 30% | 0,62 m | 1,06 m | 42% |
+| +2 d | 0,241 m | 0,381 m | 37% | 0,98 m | 2,12 m | 54% |
+| +3 d | 0,309 m | 0,510 m | 39% | 1,05 m | 3,16 m | 67% |
+| +5 d | 0,397 m | 0,685 m | 42% | 1,18 m | 4,99 m | 76% |
 
-$$P_{\text{provável}} = P_{\text{bruta}} \times (0{,}3 + 0{,}7 \times p_{\text{prob}})$$
+O motor anterior tinha MAE de 0,48 / 0,60 / 0,70 / 0,87 m nos mesmos horizontes de 2026 — pior que a persistência em todos eles. Limitação conhecida: em eventos de inverno com chuva concentrada a montante, o modelo subestima o pico (ver `npm run backtest`, replays de 29/06 e 14/08/2026); a solução estrutural é integrar uma estação fluviométrica de montante (parâmetro `upstreamTrendRate`, já previsto na assinatura).
 
-### 5.7 Conversão Vazão-Cota (Curva-Chave Exponencial) e Recessão
-
-Com base nos dados de John (2021, pág. 106), a relação teórica de Vazão vs. Cota para a calha do Rio Negro em Mafra não é linear (o espalhamento na planície de inundação exige muito mais vazão para subir 1 metro de rio).
-
-O algoritmo calcula a Cota a partir da Vazão (Curva de Rating):
-$$Q = 23 \times H^{1{,}38}$$
-$$H = \left(\frac{Q}{23}\right)^{\frac{1}{1{,}38}}$$
-
-A cada novo dia, a física de esvaziamento do rio perde água logaritmicamente por uma **constante de decaimento de 10%** ($K = 0{,}90$), somando-se à nova água da chuva que entra:
-
-$$Q_i = Q_{i-1} \times 0{,}90 + Q_{\text{inflow}}(i)$$
-
-### 5.8 Suavização da Inércia Recente
-
-Para evitar "saltos" da régua devido a micro-flutuações (e evitar falsos alertas), os dias iniciais da projeção fundem a equação física teórica com a tendência inercial real captada pelos sensores ($\dot{h}$ em m/dia), usando um decaimento rápido de inércia ($0{,}40^i$):
-
-$$H_{\text{linear}}(i) = H_{\text{atual}} + (\dot{h} \times i)$$
-$$H_{\text{final}}(i) = (H_{\text{linear}} \times 0{,}40^i) + (H_{\text{fisico}} \times (1 - 0{,}40^i))$$
-
-### 5.10 Margens de Incerteza
-
-A incerteza estatística cresce com o horizonte temporal e com a magnitude da precipitação:
-
-$$\sigma_i = 0{,}12 + (i - 1) \times 0{,}07 + \begin{cases} 0{,}30 & \text{se } P_i > 15\text{ mm} \\ 0{,}08 & \text{caso contrário} \end{cases}$$
-
-- **Cenário otimista** (mínimo): $h_{\text{min}} = \max(1{,}63;\; h_{\text{esperado}} - \sigma_i)$
-- **Cenário pessimista** (máximo): $h_{\text{max}} = h_{\text{esperado}} + 1{,}35 \times \sigma_i$
-
-### 5.11 Cálculo de Probabilidade de Enchente
-
-A probabilidade diária de superar os limiares críticos (Alerta: 6,00 m; Emergência: 7,00 m) é calculada via $z\text{-score}$:
-
-$$z = \frac{h_{\text{crítico}} - h_{\text{esperado}}}{1{,}1 \times \sigma_i}$$
-
-| $z$-score | Probabilidade de Superação | Interpretação |
-|---|---|---|
-| $\le -1{,}5$ | 98% | Evento iminente / Praticamente certo |
-| $\le -1{,}0$ | 92% | Altíssima probabilidade |
-| $\le -0{,}5$ | 80% | Alta probabilidade |
-| $\le 0{,}0$ | 55% | Cota esperada atinge ou supera o limiar |
-| $\le 0{,}5$ | 35% | Risco moderado |
-| $\le 1{,}0$ | 18% | Risco baixo |
-| $\le 1{,}5$ | 8% | Risco muito baixo |
-| $\le 2{,}0$ | 3% | Improvável |
-| $> 2{,}0$ | 1% | Risco residual |
-
-### 5.12 Painel de Fatores Agravantes do Dashboard
+### 5.8 Painel de Fatores Agravantes do Dashboard
 
 O componente [aggravating-factors-card.tsx](src/components/dashboard/aggravating-factors-card.tsx) resume esses sensores físicos para o público geral:
 
 | Sensor Físico | Variável | Faixas e Limiares | Mensagem no Painel |
 |---|---|---|---|
 | **Chuva Prevista (7d)** | $P_{\text{7d}}$ (mm) | $> 100\text{ mm}$ (Alto) / $> 40\text{ mm}$ (Médio) / Baixo | Volume acumulado previsto na bacia |
-| **Saturação do Solo** | $\theta_{\text{solo}}$ ($\text{m}^3/\text{m}^3$) | $> 35\%$ (Crítico) / $> 25\%$ (Atenção) / Seguro | Capacidade de absorção do solo vs. enxurrada |
-| **Onda de Cheia (Montante)** | $\dot{h}_{\text{montante}}$ (m/h) | $> 5\text{ cm/h}$ (Risco Alto) / $> 1\text{ cm/h}$ (Atenção) / Estável | Velocidade de subida do rio em Piên (cabeceiras) |
-
-Implementação completa em [hydrological-forecast.ts](src/lib/hydrological-forecast.ts#L60-L256).
+| **Saturação do Solo** | $\theta_{\text{solo}}$ ($\text{m}^3/\text{m}^3$) | $> 0{,}47$ (Crítico) / $> 0{,}43$ (Atenção) / Seguro | Escala ajustada à faixa real do Open-Meteo na bacia (0,41–0,51) |
+| **Onda de Cheia (Montante)** | $\dot{h}_{\text{montante}}$ (m/h) | $> 5\text{ cm/h}$ (Risco Alto) / $> 1\text{ cm/h}$ (Atenção) / Estável | Velocidade de subida do rio a montante |
 
 ---
 
