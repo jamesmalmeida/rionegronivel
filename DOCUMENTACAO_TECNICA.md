@@ -261,15 +261,15 @@ $$h_{i} = h_b + k\,(h_{i-1} - h_b) + \Delta h_{\text{chuva}}(i) + I_i, \qquad h_
 
 Em dias sem chuva de 2026, a razão $(h_{t+1}-h_b)/(h_t-h_b)$ foi 0,80–0,88 em todas as faixas de cota. O piso anterior de 1,63 m (cota *média*, não mínima) mantinha a projeção acima do rio real em 25% dos dias e produzia viés de +0,4 m; a recessão anterior (máx. 0,035·excesso + 0,02 m/dia) era 3× mais lenta que a observada.
 
-### 5.6 Incerteza e probabilidade
+### 5.6 Incerteza e probabilidade (quantis empíricos)
 
-$$\sigma_i = \sigma_{\text{base}}(i)\cdot\min\big(3;\ 1 + 0{,}02\,P_{3d}\big), \qquad \sigma_{\text{base}} = [0{,}24;\ 0{,}42;\ 0{,}51;\ 0{,}57;\ 0{,}62;\ 0{,}65]\ \text{m para } i = 1..6$$
+A faixa não vem mais de uma normal ajustada por σ, e sim dos **quantis empíricos dos resíduos**, condicionados ao horizonte e à chuva prevista em 3 dias ([uncertainty.ts](src/lib/uncertainty.ts), tabela em `src/data/band-calibration.json` gerada por `npm run calibrate:bands`). Sendo $e = h_{\text{previsto}} - h_{\text{observado}}$:
 
-$\sigma_{\text{base}}$ é o desvio-padrão dos resíduos do backtest de 2026; o fator de chuva reflete que os erros crescem em eventos (em 2014, σ ≈ 1,0–1,5 m). Banda exibida: percentis 10–90 ($\pm 1{,}28\sigma$, com a banda superior alargada em 20% porque os resíduos de subida são maiores).
+$$h_{\min} = h - q_{90}(e \mid i, P_{3d}), \qquad h_{\max} = h - q_{10}(e \mid i, P_{3d})$$
 
-$$\Pr(h_i \ge h_{\text{crít}}) = 1 - \Phi\!\left(\frac{h_{\text{crít}} - h_i}{1{,}1\,\sigma_i}\right)$$
+$$\Pr(h_{\text{obs}} \ge L) = F_e\!\left(h - L \mid i, P_{3d}\right)$$
 
-com $\Phi$ a função de distribuição Normal padrão (substitui a tabela discreta de z-score anterior).
+A hipótese gaussiana anterior produzia cobertura de 91–93% (alvo 80%) em dias calmos e apenas 66% em chuva > 50 mm. Com os quantis empíricos, a cobertura verificada em dados retidos (calibra 2017–2023, mede 2024–2026) fica entre 78,4% e 81,0% nos dois modelos, com faixas ~45% mais estreitas. Detalhes e tabelas em [docs/ANALISE_MODELO.md §6](docs/ANALISE_MODELO.md).
 
 ### 5.7 Verificação (chuva observada, "previsão perfeita")
 
@@ -286,7 +286,11 @@ O motor anterior tinha MAE de 0,48 / 0,60 / 0,70 / 0,87 m nos mesmos horizontes 
 
 [lstm-forecast.ts](src/lib/lstm-forecast.ts) implementa, em TypeScript puro, a inferência de um ensemble de 5 redes LSTM (1 camada, 32 unidades, 5.921 parâmetros cada; sementes diferentes) treinado por [scripts/train_lstm.py](scripts/train_lstm.py) sobre 1940–2009 (cota diária ANA + reanálise ERA5), validada em 2010–2017 e testada em 2017–2026. Entrada: janela de 90 dias passados (chuva, temperatura, ET0, sazonalidade, nível) + 7 dias de previsão; saída: média dos membros em +1..+7 d, com incerteza σ² = σ_resíduos² + spread² entre membros. Ativação: `?model=lstm` na rota `/api/weather-forecast` ou `FORECAST_MODEL=lstm`. No teste de 9 anos fora da amostra reduz o MAE em 29–43% vs. persistência e 10–19% vs. o motor conceitual (detalhes e limitações em [docs/ANALISE_MODELO.md §5](docs/ANALISE_MODELO.md)). O padrão permanece o motor conceitual.
 
-### 5.9 Painel de Fatores Agravantes do Dashboard
+### 5.9 Indisponibilidade de dados (sem fabricação)
+
+O sistema nunca substitui dado ausente por valor inventado. `api/river-data` responde com `dataStatus: 'live' | 'cached' | 'unavailable'` (servindo a última leitura rotulada com a idade quando a ANA falha, ou HTTP 503); `api/weather-forecast` responde 503 com `river_unavailable`/`weather_unavailable` e não emite projeção; `fetchWeatherForecast()` lança `WeatherUnavailableError`. A interface exibe [data-unavailable-notice.tsx](src/components/dashboard/data-unavailable-notice.tsx) no lugar do número. Ver [docs/ANALISE_MODELO.md §7](docs/ANALISE_MODELO.md).
+
+### 5.10 Painel de Fatores Agravantes do Dashboard
 
 O componente [aggravating-factors-card.tsx](src/components/dashboard/aggravating-factors-card.tsx) resume esses sensores físicos para o público geral:
 

@@ -104,84 +104,18 @@ export function getWeatherCodeDetails(code: number): { description: string; icon
 const DAYS_OF_WEEK = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
 
 /**
- * Gera previsão meteorológica simulada calibrada para o Planalto Norte Catarinense
- * caso a API externa esteja temporariamente indisponível.
+ * Erro de indisponibilidade da previsão meteorológica.
+ *
+ * Substitui a antiga generateFallbackForecast(), que fabricava uma semana com
+ * até 35 mm de chuva e 95% de probabilidade quando o Open-Meteo falhava — ou
+ * seja, uma indisponibilidade de API produzia uma cheia inventada no painel.
+ * Sem previsão real não há projeção: o app informa a indisponibilidade.
  */
-function generateFallbackForecast(): WeatherForecastResponse {
-  const daily: DailyWeatherForecast[] = [];
-  const hourly: HourlyWeatherForecast[] = [];
-  const now = new Date();
-
-  // Padrão realista de 7 dias com chuvas alternadas
-  const mockDailyPattern = [
-    { rain: 4.5, prob: 45, code: 80, tMin: 14, tMax: 23 },
-    { rain: 18.2, prob: 80, code: 63, tMin: 15, tMax: 21 },
-    { rain: 35.0, prob: 95, code: 95, tMin: 16, tMax: 22 },
-    { rain: 12.0, prob: 65, code: 61, tMin: 13, tMax: 19 },
-    { rain: 1.5, prob: 25, code: 2, tMin: 11, tMax: 22 },
-    { rain: 0.0, prob: 10, code: 0, tMin: 10, tMax: 24 },
-    { rain: 6.0, prob: 50, code: 51, tMin: 12, tMax: 23 },
-  ];
-
-  let totalRain = 0;
-  let maxRain = { date: '', precipitation: 0 };
-
-  for (let i = 0; i < 7; i++) {
-    const d = new Date(now.getTime() + i * 24 * 60 * 60 * 1000);
-    const year = d.getFullYear();
-    const month = String(d.getMonth() + 1).padStart(2, '0');
-    const day = String(d.getDate()).padStart(2, '0');
-    const dateStr = `${year}-${month}-${day}`;
-    const dateFormatted = `${day}/${month}`;
-    const dayOfWeek = DAYS_OF_WEEK[d.getDay()];
-
-    const pat = mockDailyPattern[i];
-    const details = getWeatherCodeDetails(pat.code);
-
-    totalRain += pat.rain;
-    if (pat.rain > maxRain.precipitation) {
-      maxRain = { date: dateStr, precipitation: pat.rain };
-    }
-
-    daily.push({
-      date: dateStr,
-      dateFormatted,
-      dayOfWeek,
-      tempMax: pat.tMax,
-      tempMin: pat.tMin,
-      precipitationSum: pat.rain,
-      precipitationProbability: pat.prob,
-      windSpeedMax: 18 + i * 2,
-      weatherCode: pat.code,
-      weatherDescription: details.description,
-      weatherIcon: details.icon,
-    });
+export class WeatherUnavailableError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'WeatherUnavailableError';
   }
-
-  // Gera dados horários para os próximos 3 dias (72h)
-  for (let h = 0; h < 72; h++) {
-    const time = new Date(now.getTime() + h * 60 * 60 * 1000);
-    const dayIndex = Math.floor(h / 24);
-    const dailyRain = mockDailyPattern[dayIndex]?.rain || 0;
-    const hourlyRain = dailyRain > 0 && h % 6 === 2 ? Number((dailyRain * 0.35).toFixed(1)) : 0;
-
-    hourly.push({
-      time: time.toISOString(),
-      precipitation: hourlyRain,
-      precipitationProbability: mockDailyPattern[dayIndex]?.prob || 20,
-      temperature: 16 + Math.sin(h / 4) * 5,
-    });
-  }
-
-  return {
-    latitude: BASIN_COORDS[0].latitude,
-    longitude: BASIN_COORDS[0].longitude,
-    timezone: 'America/Sao_Paulo',
-    daily,
-    hourly,
-    totalForecastRain7Days: Number(totalRain.toFixed(1)),
-    maxRainDay: maxRain,
-  };
 }
 
 /**
@@ -217,7 +151,7 @@ export async function fetchWeatherForecast(): Promise<WeatherForecastResponse> {
     
     // Assegura que todos têm dados diários
     if (results.some(d => !d.daily || !d.daily.time)) {
-      return generateFallbackForecast();
+      throw new WeatherUnavailableError('Open-Meteo respondeu sem dados diários para a bacia.');
     }
 
     // Usa o primeiro (Rio Negro) como base estrutural
@@ -330,7 +264,8 @@ export async function fetchWeatherForecast(): Promise<WeatherForecastResponse> {
     };
   } catch (err) {
     console.error('[Open-Meteo] Erro ao buscar previsão do tempo (Multi-point):', err);
-    return generateFallbackForecast();
+    if (err instanceof WeatherUnavailableError) throw err;
+    throw new WeatherUnavailableError(`Falha ao consultar o Open-Meteo: ${err instanceof Error ? err.message : String(err)}`);
   }
 }
 

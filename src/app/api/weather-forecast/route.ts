@@ -54,8 +54,25 @@ export async function GET(request: Request) {
       });
     }
 
-    // 1. Busca previsão meteorológica do Open-Meteo
-    const weatherData = await fetchWeatherForecast();
+    // 1. Busca previsão meteorológica do Open-Meteo.
+    // Sem previsão real não existe projeção — o app declara a indisponibilidade
+    // em vez de projetar sobre chuva fabricada.
+    let weatherData;
+    try {
+      weatherData = await fetchWeatherForecast();
+    } catch (e) {
+      const reason = e instanceof Error ? e.message : String(e);
+      console.warn('[API weather-forecast] Previsão do tempo indisponível:', reason);
+      return NextResponse.json(
+        {
+          success: false,
+          dataStatus: 'weather_unavailable',
+          notice: 'Previsão do tempo indisponível no momento. A projeção do nível do rio depende dela e será retomada assim que o serviço meteorológico responder.',
+          error: reason,
+        },
+        { status: 503, headers: { 'Cache-Control': 'no-store' } }
+      );
+    }
 
     // 2. Busca telemetria recente do rio para sincronizar com o estado atual
     const endDate = new Date();
@@ -83,7 +100,20 @@ export async function GET(request: Request) {
     const latestReading = getLatestReading(cleanedRiver);
     const trend = calculateTrend(cleanedRiver);
 
-    const currentLevel = latestReading ? latestReading.level : 4.85;
+    // Sem leitura real do rio não há ponto de partida para a projeção.
+    // (Antes havia um valor fixo de 4,85 m aqui, publicado como se fosse medição.)
+    if (!latestReading) {
+      return NextResponse.json(
+        {
+          success: false,
+          dataStatus: 'river_unavailable',
+          notice: 'Telemetria da ANA indisponível no momento. Sem a cota medida não é possível projetar o nível — acompanhe a Defesa Civil ou o SNIRH.',
+        },
+        { status: 503, headers: { 'Cache-Control': 'no-store' } }
+      );
+    }
+
+    const currentLevel = latestReading.level;
     const trendRate = trend ? trend.rateOfChange : 0;
 
     // Chuva recente (24h) e chuvas diárias antecedentes (ontem, anteontem, ...)
@@ -191,24 +221,9 @@ export async function GET(request: Request) {
           rain: totalR,
         });
       }
-    } else {
-      // Ponto de fallback para o histórico se a telemetria estiver vazia
-      const now = new Date();
-      for (let i = 3; i >= 1; i--) {
-        const d = new Date(now.getTime() - i * 24 * 60 * 60 * 1000);
-        const df = `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}`;
-        const lvl = Number((currentLevel - (i * 0.15)).toFixed(2));
-        chartData.push({
-          date: d.toISOString().split('T')[0],
-          dateFormatted: df,
-          isObserved: true,
-          isForecast: false,
-          observedLevel: lvl,
-          level: lvl,
-          rain: 2.0,
-        });
-      }
     }
+    // Sem histórico sintético: se a telemetria não trouxe dias anteriores, o
+    // gráfico começa na leitura atual em vez de exibir uma rampa inventada.
 
     // Ponto de conexão ("Hoje / Agora" - ancorado na última leitura)
     const referenceDate = latestReading && latestReading.date ? new Date(latestReading.date) : new Date();
@@ -349,6 +364,7 @@ export async function GET(request: Request) {
       hourlyChartData,
       currentLevel,
       soilMoisture: weatherData.currentSoilMoisture,
+      dataStatus: 'live' as const,
       model: modelUsed,
       modelNote,
       lastUpdated: new Date().toISOString(),
