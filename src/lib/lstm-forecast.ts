@@ -15,6 +15,7 @@
 import weightsJson from '../data/lstm-weights.json';
 import { RISK_THRESHOLDS, RiskLevel } from './constants';
 import { predictiveBand, exceedanceProbability, rain3dForHorizon } from './uncertainty';
+import { describeProjectedTrend } from './trend-summary';
 import type { HydrologicalProjectionResult, ProjectedDay } from './hydrological-forecast';
 import type { DailyWeatherForecast } from './weather-api';
 
@@ -205,9 +206,6 @@ export function calculateLstmForecast(
     lvl >= RISK_THRESHOLDS.EMERGENCY ? 'emergency' : lvl >= RISK_THRESHOLDS.ALERT ? 'alert' : lvl >= RISK_THRESHOLDS.ATTENTION ? 'attention' : 'normal';
 
   const projectedDays: ProjectedDay[] = [];
-  let maxProjected = currentLevel;
-  let peakDate = forecastDaily[0]?.date ?? today.date;
-  let peakDayOfWeek = forecastDaily[0]?.dayOfWeek ?? '';
   let maxFloodProb = 0;
   let maxAlertProb = 0;
 
@@ -232,7 +230,6 @@ export function calculateLstmForecast(
     const band = predictiveBand('lstm', i, rain3d, expected, 0.3);
     const minLvl = band.min;
     const maxLvl = band.max;
-    if (maxLvl > maxProjected) { maxProjected = maxLvl; peakDate = dayForecast.date; peakDayOfWeek = dayForecast.dayOfWeek; }
     const floodProb = exceedanceProbability('lstm', i, rain3d, expected, RISK_THRESHOLDS.EMERGENCY);
     const alertProb = exceedanceProbability('lstm', i, rain3d, expected, RISK_THRESHOLDS.ALERT);
     maxFloodProb = Math.max(maxFloodProb, floodProb);
@@ -250,26 +247,17 @@ export function calculateLstmForecast(
     });
   });
 
-  const finalDayLevel = projectedDays[projectedDays.length - 1]?.expectedLevel ?? currentLevel;
-  const levelDiff = Number((maxProjected - currentLevel).toFixed(2));
-  const netDiff = Number((finalDayLevel - currentLevel).toFixed(2));
-  let direction: 'rising' | 'falling' | 'stable' = 'stable';
-  let label = 'Estável';
-  let summary = 'O nível do rio deve oscilar próximo da estabilidade nos próximos dias.';
-  if (levelDiff >= 0.35 || netDiff >= 0.25) {
-    direction = 'rising'; label = 'Tendência de Aumento';
-    summary = `O rio apresenta tendência de elevação com pico previsto em ${peakDayOfWeek} (${maxProjected.toFixed(2)}m).`;
-  } else if (netDiff <= -0.3) {
-    direction = 'falling'; label = 'Tendência de Redução';
-    summary = 'O rio apresenta tendência de vazante contínua com escoamento das águas.';
-  }
+  // Mesma descrição de tendência do motor conceitual (ver src/lib/trend-summary.ts)
+  const overallTrend = describeProjectedTrend(currentLevel, projectedDays);
+  const expectedPeak = overallTrend.maxProjectedLevel;
+
   let floodRiskCategory: 'baixo' | 'moderado' | 'alto' | 'critico' = 'baixo';
   let riskAdvice = 'Sem risco iminente de enchente. Condições hidrológicas favoráveis.';
-  if (maxFloodProb >= 70 || maxProjected >= RISK_THRESHOLDS.EMERGENCY) {
+  if (maxFloodProb >= 70 || expectedPeak >= RISK_THRESHOLDS.EMERGENCY) {
     floodRiskCategory = 'critico'; riskAdvice = 'ALERTA MÁXIMO: Alta probabilidade de transbordamento e enchente nos próximos dias. Prepare medidas preventivas.';
-  } else if (maxFloodProb >= 35 || maxAlertProb >= 65 || maxProjected >= RISK_THRESHOLDS.ALERT) {
+  } else if (maxFloodProb >= 35 || maxAlertProb >= 65 || expectedPeak >= RISK_THRESHOLDS.ALERT) {
     floodRiskCategory = 'alto'; riskAdvice = 'Risco elevado de alagamentos em áreas baixas e ribeirinhas. Acompanhe os boletins horários.';
-  } else if (maxFloodProb >= 15 || maxAlertProb >= 30 || maxProjected >= RISK_THRESHOLDS.ATTENTION) {
+  } else if (maxFloodProb >= 15 || maxAlertProb >= 30 || expectedPeak >= RISK_THRESHOLDS.ATTENTION) {
     floodRiskCategory = 'moderado'; riskAdvice = 'Atenção com previsão de chuvas acumuladas. O rio subirá, mas com baixa chance de invasão de moradias.';
   }
 
@@ -277,7 +265,7 @@ export function calculateLstmForecast(
     currentLevel,
     projectedDays,
     projectedHours: [],
-    overallTrend: { direction, label, summary, maxProjectedLevel: Number(maxProjected.toFixed(2)), peakDate, peakDayOfWeek, levelDiffFromNow: levelDiff },
+    overallTrend,
     overallFloodProbability: maxFloodProb,
     overallAlertProbability: maxAlertProb,
     floodRiskCategory,

@@ -286,11 +286,15 @@ O motor anterior tinha MAE de 0,48 / 0,60 / 0,70 / 0,87 m nos mesmos horizontes 
 
 [lstm-forecast.ts](src/lib/lstm-forecast.ts) implementa, em TypeScript puro, a inferência de um ensemble de 5 redes LSTM (1 camada, 32 unidades, 5.921 parâmetros cada; sementes diferentes) treinado por [scripts/train_lstm.py](scripts/train_lstm.py) sobre 1940–2009 (cota diária ANA + reanálise ERA5), validada em 2010–2017 e testada em 2017–2026. Entrada: janela de 90 dias passados (chuva, temperatura, ET0, sazonalidade, nível) + 7 dias de previsão; saída: média dos membros em +1..+7 d, com incerteza σ² = σ_resíduos² + spread² entre membros. Ativação: `?model=lstm` na rota `/api/weather-forecast` ou `FORECAST_MODEL=lstm`. No teste de 9 anos fora da amostra reduz o MAE em 29–43% vs. persistência e 10–19% vs. o motor conceitual (detalhes e limitações em [docs/ANALISE_MODELO.md §5](docs/ANALISE_MODELO.md)). O padrão permanece o motor conceitual.
 
-### 5.9 Indisponibilidade de dados (sem fabricação)
+### 5.9 Descrição da tendência
+
+[trend-summary.ts](src/lib/trend-summary.ts) é compartilhado pelo motor conceitual e pelo LSTM. `maxProjectedLevel` é o pico da trajetória **esperada** (o cenário pessimista fica em `maxScenarioLevel`), e a direção vem do curto prazo da trajetória, não do topo da faixa de incerteza. Cada gráfico descreve a série que desenha via `describePlottedSeries()`. Ver [docs/ANALISE_MODELO.md §8](docs/ANALISE_MODELO.md).
+
+### 5.10 Indisponibilidade de dados (sem fabricação)
 
 O sistema nunca substitui dado ausente por valor inventado. `api/river-data` responde com `dataStatus: 'live' | 'cached' | 'unavailable'` (servindo a última leitura rotulada com a idade quando a ANA falha, ou HTTP 503); `api/weather-forecast` responde 503 com `river_unavailable`/`weather_unavailable` e não emite projeção; `fetchWeatherForecast()` lança `WeatherUnavailableError`. A interface exibe [data-unavailable-notice.tsx](src/components/dashboard/data-unavailable-notice.tsx) no lugar do número. Ver [docs/ANALISE_MODELO.md §7](docs/ANALISE_MODELO.md).
 
-### 5.10 Painel de Fatores Agravantes do Dashboard
+### 5.11 Painel de Fatores Agravantes do Dashboard
 
 O componente [aggravating-factors-card.tsx](src/components/dashboard/aggravating-factors-card.tsx) resume esses sensores físicos para o público geral:
 

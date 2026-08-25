@@ -311,6 +311,40 @@ Verificado ponta a ponta apontando os endpoints da ANA para um host inacessível
 
 ---
 
+## 8. Defeitos de apresentação (faixa e diagnóstico)
+
+Três problemas faziam a interface contradizer o próprio modelo.
+
+### 8.1 A faixa preenchia até o fundo do gráfico
+
+O comentário no código dizia "Área Sombreada da Faixa de Incerteza (Min a Max)", mas havia uma única `<Area dataKey="maxLevel">`. No Recharts, uma área com `dataKey` simples preenche **do valor até a base do eixo** — o `minLevel` sequer chegava ao desenho (aparecia só no tooltip). O sombreado exibido era "tudo abaixo do cenário máximo", sugerindo que o rio poderia estar em qualquer ponto entre o fundo do gráfico e o topo da área.
+
+Correção: a série passa a carregar `uncertaintyBand: [minLevel, maxLevel]` e a `<Area>` desenha uma faixa real, com preenchimento uniforme (o gradiente vertical existia para o efeito "área que desvanece até o eixo" e deixou de fazer sentido).
+
+### 8.2 "Nível máximo estimado" era o p90, não o esperado
+
+`maxProjectedLevel` acumulava `maxLevel` — o topo da faixa de incerteza — e era apresentado como "Nível máximo estimado". Com o rio em 2,17 m e trajetória esperada chegando a 2,53 m, o painel anunciava "pico previsto (4,57 m)": o cenário pessimista do pior dia, exibido como expectativa.
+
+Correção: `maxProjectedLevel` passa a ser o pico da trajetória **esperada**; o cenário pessimista continua disponível em `maxScenarioLevel`, rotulado como tal. Os gatilhos por nível da categoria de risco passam a usar o pico esperado — a cauda entra pelas probabilidades, agora calibradas (§6).
+
+### 8.3 O diagnóstico não correspondia ao gráfico
+
+Dois defeitos somados:
+
+- A classificação usava `levelDiff = p90 − nível atual ≥ 0,35 m`. Como a faixa abre bem mais que 35 cm com qualquer chuva prevista, o app declarava "Tendência de Aumento" quase sempre — inclusive em vazante evidente. E o critério alternativo comparava apenas o último dia com hoje, ignorando o formato da trajetória (cair quatro dias e subir no quinto virava só "alta").
+- Os dois gráficos da aba Projeção — o de 7 dias e o de curto prazo — liam o mesmo `projection.overallTrend`. O gráfico horário, em queda clara, exibia o resumo de 7 dias.
+
+Correção: `src/lib/trend-summary.ts` descreve a trajetória pelo seu formato real, e cada gráfico descreve **a série que desenha** (`describePlottedSeries`), com a janela de curto prazo deduzida da granularidade — 48 h na série diária, o dia plotado na horária. O helper é compartilhado pelo motor conceitual e pelo LSTM, que antes duplicavam a lógica.
+
+Exemplo real (25/08/2026, rio a 2,17 m em vazante, com chuva prevista para domingo):
+
+| | Antes | Depois |
+|---|---|---|
+| 7 dias | "tendência de elevação com pico previsto em Seg (4,57 m)" | "O rio está baixando até Sáb (1,58 m), mas a chuva prevista deve elevá-lo em seguida, com pico esperado de 2,53 m em Seg." |
+| Curto prazo | "Tendência de Aumento" | "Tendência de Redução — vazante contínua" |
+
+---
+
 ## Referências
 
 - Anghel, C. G. (2024). Revisiting the use of the Gumbel distribution: a comprehensive statistical analysis regarding modeling extremes and rare events. *Mathematics*, 12(16), 2466. https://doi.org/10.3390/math12162466
