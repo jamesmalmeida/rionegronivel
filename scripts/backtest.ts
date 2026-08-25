@@ -59,13 +59,17 @@ export function loadSnirhDaily(file: string): DailyObservation[] {
 interface Metric { ae: number; se: number; bias: number; n: number }
 const newMetric = (): Metric => ({ ae: 0, se: 0, bias: 0, n: 0 });
 
+interface Band { inside: number; width: number; n: number }
+const newBand = (): Band => ({ inside: 0, width: 0, n: 0 });
+
 function runBacktest(series: DailyObservation[], label: string) {
   const model: Record<number, Metric> = {};
   const persist: Record<number, Metric> = {};
   HORIZONS.forEach((h) => { model[h] = newMetric(); persist[h] = newMetric(); });
   const hits: Record<string, { hit: number; miss: number; false: number }> = {};
   const residuals: Record<number, number[]> = {};
-  HORIZONS.forEach((h) => (residuals[h] = []));
+  const bands: Record<number, Band> = {};
+  HORIZONS.forEach((h) => { residuals[h] = []; bands[h] = newBand(); });
 
   for (let t = 1; t < series.length - 7; t++) {
     const today = series[t];
@@ -85,8 +89,12 @@ function runBacktest(series: DailyObservation[], label: string) {
     });
 
     for (const h of HORIZONS) {
-      const pred = proj.projectedDays[h].expectedLevel;
+      const pd = proj.projectedDays[h];
+      const pred = pd.expectedLevel;
       const obs = series[t + h].level;
+      const b = bands[h];
+      b.n++; b.width += pd.maxLevel - pd.minLevel;
+      if (obs >= pd.minLevel && obs <= pd.maxLevel) b.inside++;
       const e = pred - obs;
       model[h].ae += Math.abs(e); model[h].se += e * e; model[h].bias += e; model[h].n++;
       residuals[h].push(e);
@@ -111,7 +119,9 @@ function runBacktest(series: DailyObservation[], label: string) {
     const mae = m.ae / m.n, rmse = Math.sqrt(m.se / m.n), bias = m.bias / m.n, pmae = p.ae / p.n;
     console.log(`  +${h}d | ${mae.toFixed(3)}  ${rmse.toFixed(3)}  ${bias >= 0 ? '+' : ''}${bias.toFixed(3)} | ${pmae.toFixed(3)}            | ${((1 - mae / pmae) * 100).toFixed(0)}%`);
   }
-  console.log('σ dos resíduos por horizonte (para MODEL_PARAMS.SIGMA_BY_HORIZON):',
+  console.log('Faixa de incerteza p10–p90 (alvo de cobertura: 80% — ver npm run calibrate:bands):');
+  console.log('  ' + HORIZONS.map((h) => { const b = bands[h]; return `+${h}d ${(100 * b.inside / b.n).toFixed(0)}% (${(b.width / b.n).toFixed(2)}m)`; }).join('  '));
+  console.log('σ dos resíduos por horizonte:',
     HORIZONS.map((h) => { const r = residuals[h]; const mu = r.reduce((a, b) => a + b, 0) / r.length; return `+${h}d=${Math.sqrt(r.reduce((a, b) => a + (b - mu) ** 2, 0) / r.length).toFixed(2)}`; }).join('  '));
   console.log('Acertos por limiar (obs≥limiar & prev≥limiar = acerto; obs≥ & prev< = falha; obs< & prev≥ = falso alarme):');
   for (const [k, v] of Object.entries(hits)) {

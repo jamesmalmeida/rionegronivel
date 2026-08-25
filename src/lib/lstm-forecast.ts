@@ -14,7 +14,7 @@
 
 import weightsJson from '../data/lstm-weights.json';
 import { RISK_THRESHOLDS, RiskLevel } from './constants';
-import { normalCdf } from './hydrological-forecast';
+import { predictiveBand, exceedanceProbability, rain3dForHorizon } from './uncertainty';
 import type { HydrologicalProjectionResult, ProjectedDay } from './hydrological-forecast';
 import type { DailyWeatherForecast } from './weather-api';
 
@@ -195,6 +195,12 @@ export function calculateLstmForecast(
   const ens = lstmPredictEnsemble(pastDays, future);
   const levels = ens.mean;
 
+  // Chuva ponderada por dia (índice 0 = hoje), usada para condicionar a incerteza
+  const weightedRain: number[] = forecastDaily.map((d) => {
+    const prob = Math.min(1, Math.max(0, d.precipitationProbability / 100));
+    return d.precipitationSum * (0.3 + 0.7 * prob);
+  });
+
   const riskFromLevel = (lvl: number): RiskLevel =>
     lvl >= RISK_THRESHOLDS.EMERGENCY ? 'emergency' : lvl >= RISK_THRESHOLDS.ALERT ? 'alert' : lvl >= RISK_THRESHOLDS.ATTENTION ? 'attention' : 'normal';
 
@@ -220,18 +226,15 @@ export function calculateLstmForecast(
     }
     if (i > W.meta.horizon) return;
     const expected = Number(Math.max(0.3, levels[i - 1]).toFixed(2));
-    const rain3d = future.slice(Math.max(0, i - 3), i).reduce((a, b) => a + b.rain, 0);
-    // σ total = σ dos resíduos da média (hidrológico/meteorológico, escalado pela chuva)
-    //           ⊕ espalhamento entre sementes (incerteza do modelo), somados em quadratura.
-    // O spread sozinho subestima o erro total (Komma et al., 2007) — nunca usá-lo isolado.
-    const sigmaResid = (W.sigma_by_horizon[Math.min(i, W.sigma_by_horizon.length - 1)] || 0.5) * Math.min(3, 1 + 0.02 * rain3d);
-    const sigma = Math.sqrt(sigmaResid ** 2 + (ens.spread[i - 1] ?? 0) ** 2);
-    const minLvl = Number(Math.max(0.3, expected - 1.28 * sigma).toFixed(2));
-    const maxLvl = Number((expected + 1.28 * sigma * 1.2).toFixed(2));
+    // Incerteza por quantis empíricos dos resíduos da MÉDIA do ensemble
+    // (o espalhamento entre sementes já está embutido neles; ver docs/ANALISE_MODELO.md §6).
+    const rain3d = rain3dForHorizon(weightedRain, i);
+    const band = predictiveBand('lstm', i, rain3d, expected, 0.3);
+    const minLvl = band.min;
+    const maxLvl = band.max;
     if (maxLvl > maxProjected) { maxProjected = maxLvl; peakDate = dayForecast.date; peakDayOfWeek = dayForecast.dayOfWeek; }
-    const exceed = (thr: number) => Math.min(99, Math.max(1, Math.round(100 * (1 - normalCdf((thr - expected) / (sigma * 1.1))))));
-    const floodProb = exceed(RISK_THRESHOLDS.EMERGENCY);
-    const alertProb = exceed(RISK_THRESHOLDS.ALERT);
+    const floodProb = exceedanceProbability('lstm', i, rain3d, expected, RISK_THRESHOLDS.EMERGENCY);
+    const alertProb = exceedanceProbability('lstm', i, rain3d, expected, RISK_THRESHOLDS.ALERT);
     maxFloodProb = Math.max(maxFloodProb, floodProb);
     maxAlertProb = Math.max(maxAlertProb, alertProb);
     let dayRisk: RiskLevel = 'normal';
