@@ -135,7 +135,70 @@ Ordenado por razão ganho/esforço.
 3. **Ensemble Open-Meteo.** Rodar o motor para cada membro de ICON-EPS/GFS-ENS e derivar `alertProbability` como fração de membros acima do limiar; manter σ hidrológico dos resíduos somado em quadratura.
 4. **Fallback honesto.** Quando o Open-Meteo falhar, marcar a projeção como indisponível em vez de fabricar chuva.
 5. **Análise de frequência.** Adotar GEV por L-momentos na série completa 1930–2025, testar tendência (Mann-Kendall) e, se significativa, GEV não-estacionária; apresentar Gumbel como comparação. Reportar intervalos de confiança (bootstrap) dos quantis de 50–100 anos.
-6. **LSTM single-basin** com a série diária ANA de 90 anos + chuva CHIRPS/ERA5, como modelo desafiante; usar o v2 como *baseline* de comparação, conforme a prática de Kratzert et al. (2019) e Nearing et al. (2024).
+6. ~~LSTM single-basin~~ — **implementado como modo opcional (§5)**. Próximos passos do LSTM: ensemble de sementes, entrada de estação de montante, treino com chuva *prevista* arquivada (em vez de ERA5) para absorver o erro meteorológico.
+
+---
+
+## 5. Modo LSTM (implementado)
+
+### 5.1 Dados e reprodução
+
+`scripts/baixar_series_treino.py` monta `data/rio_negro_diario.csv.gz` (31.644 dias, 1940–2026):
+
+| Variável | Fonte | Período |
+|---|---|---|
+| Cota diária | ANA SOAP `HidroSerieHistorica`, estação convencional 65100000 | 1930–jun/2017 |
+| Cota diária (mediana das leituras horárias, 0 < h < 20 m) | ANA SOAP `DadosHidrometeorologicos`, telemétrica 65100001 | jul/2017–ago/2026 |
+| Chuva, temperatura média, ET0 FAO | ERA5/ERA5-Land via Open-Meteo Historical API, média ponderada dos 3 pontos da bacia | 1940–2026 |
+
+As duas estações são o mesmo datum: as cotas de junho/2014 no repositório (John, 2021) coincidem centímetro a centímetro com a série 65100000 baixada. A telemetria contém códigos de erro do sensor (leituras de 326 m e 2.489 m em 2022–2025) que são descartados na agregação.
+
+`scripts/train_lstm.py` (`npm run train:lstm`; PyTorch, CPU, ~3 min) treina e exporta `src/data/lstm-weights.json` (48 KB). `src/lib/lstm-forecast.ts` implementa o forward pass em TypeScript puro — sem dependência de runtime, < 5 ms por previsão — e reproduz o PyTorch com os mesmos erros até a 3ª casa.
+
+### 5.2 Arquitetura
+
+Sequência única de 90 dias passados + 7 futuros → `nn.LSTM(8, 32)` → `Linear(32, 1)` nas 7 posições futuras. Entradas: log1p(chuva), temperatura, ET0, sen/cos do dia do ano, asinh(nível) e flag "nível conhecido" (0 nos dias futuros e nos dias mascarados), flag "dia futuro". Alvo: variação de asinh(nível) em relação a hoje (a variante "nível absoluto" foi testada e perdeu na validação: MAE +1 d 0,200 vs 0,168). Durante o treino o histórico de nível é truncado aleatoriamente (10–90 dias conhecidos) para que o modelo funcione com os 30–90 dias de telemetria disponíveis em operação. Chuva futura no treino = ERA5 observada ("previsão perfeita"), mesma convenção do backtest conceitual. Seed fixa, early stopping na validação, 5.921 parâmetros.
+
+Divisão temporal: **treino 1940–2009 · validação 2010–jun/2017 (contém 2010 e 2014) · teste jul/2017–ago/2026** (estação telemétrica — nunca vista no treino nem na validação).
+
+### 5.3 Resultados: persistência × conceitual v2 × LSTM (mesmo input, chuva ERA5)
+
+`npm run backtest:lstm`
+
+| Conjunto | Horiz. | Persistência | Conceitual v2 | LSTM |
+|---|---|---|---|---|
+| **Teste 2017–2026** (3.223 prev.) | +1 d | 0,173 | 0,136 (21%) | **0,132 (24%)** |
+| | +2 d | 0,313 | 0,242 (23%) | **0,214 (32%)** |
+| | +3 d | 0,420 | 0,314 (25%) | **0,267 (36%)** |
+| | +5 d | 0,568 | 0,400 (30%) | **0,335 (41%)** |
+| **Telemetria 2026** (177 prev.) | +1 d | 0,212 | 0,151 (29%) | **0,130 (39%)** |
+| | +3 d | 0,543 | 0,348 (36%) | **0,308 (43%)** |
+| | +5 d | 0,727 | 0,449 (38%) | **0,395 (46%)** |
+| **Validação 2010–2017** (2.526 prev.) | +1 d | 0,236 | 0,177 (25%) | **0,168 (29%)** |
+| | +3 d | 0,583 | 0,424 (27%) | **0,355 (39%)** |
+| | +5 d | 0,806 | 0,563 (30%) | **0,456 (43%)** |
+| **Junho/2014** (30 prev.) | +1 d | 0,896 | 0,610 (32%) | **0,369 (59%)** |
+| | +3 d | 2,576 | 1,657 (36%) | **1,427 (45%)** |
+| **Outubro/2023** (95 prev.) | +1 d | 0,298 | **0,247 (17%)** | 0,425 (−43%) |
+| | +3 d | 0,831 | 0,641 (23%) | **0,638 (23%)** |
+| | +5 d | 1,224 | 0,887 (28%) | **0,775 (37%)** |
+
+MAE em metros; entre parênteses, skill sobre persistência. Nota de honestidade: o v2 foi calibrado usando 2026 e 2014, portanto nesses dois conjuntos a comparação favorece o v2 — e ainda assim o LSTM vence. No conjunto de teste de 9 anos, que nenhum dos dois viu, o LSTM reduz o MAE em 3–16% em relação ao v2 e em 24–43% em relação à persistência, com viés menor.
+
+Replay de 2014 (+2 d): 08/06 → LSTM 11,57 m (obs. 13,08; v2 11,15); 09/06 → 12,43 m (obs. 13,53; v2 10,86). O LSTM sustenta o pico melhor que o v2, cuja recessão linear puxa a projeção para baixo.
+
+### 5.4 Limitações específicas do LSTM
+
+- **Extrapolação em cotas extremas.** Em 16/10/2023 (rio a 10,5 m + 51 mm previstos) a rede previu 17 m para +2 d (observado 9,7 m). Redes recorrentes não têm garantia física fora do envelope de treino; a inferência aplica um teto de 16 m e o v2 permanece o modelo padrão até que o LSTM seja avaliado em mais eventos > 10 m.
+- **Deslocamento de distribuição em operação.** Treino com chuva ERA5 (reanálise, ~9–25 km); em operação, o passado vem da análise do modelo de previsão Open-Meteo (`past_days`) e o futuro da previsão determinística — ambos com estatísticas ligeiramente diferentes. A solução definitiva é arquivar as previsões emitidas e re-treinar com elas (item 1 do roteiro).
+- **Um único modelo, uma única semente.** Um ensemble de 5–10 sementes reduziria a variância e daria uma banda de incerteza empírica em vez do σ dos resíduos.
+- **Sem estação de montante** — mesma limitação estrutural do v2.
+
+### 5.5 Como usar
+
+- `GET /api/weather-forecast?model=lstm` — projeção do LSTM (campo `model: "lstm"` no payload; se o histórico de nível tiver < 10 dias válidos ou a API falhar, cai para o conceitual com `modelNote`).
+- `FORECAST_MODEL=lstm` no ambiente torna o LSTM o padrão. **O padrão do repositório continua `conceptual`.**
+- Recalibrar/retreinar: `python3 scripts/baixar_series_treino.py && npm run train:lstm && npm run backtest:lstm`.
 
 ---
 

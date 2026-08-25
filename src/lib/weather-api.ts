@@ -333,3 +333,53 @@ export async function fetchWeatherForecast(): Promise<WeatherForecastResponse> {
     return generateFallbackForecast();
   }
 }
+
+// ============================================================
+// Covariáveis diárias para o modo LSTM (passado analisado + futuro previsto)
+// ============================================================
+
+export interface DailyCovariate {
+  date: string; // YYYY-MM-DD
+  rain: number; // mm (média ponderada da bacia)
+  temp: number; // °C média
+  et0: number; // mm/dia (ET0 FAO-56)
+  isForecast: boolean;
+}
+
+/**
+ * Busca `pastDays` dias passados (análise do modelo meteorológico) + 7 dias futuros de
+ * chuva, temperatura média e ET0 para os 3 pontos da bacia, via Open-Meteo `past_days`.
+ * Nota: o passado vem da análise do modelo de previsão (não da reanálise ERA5 usada no
+ * treino) — um leve deslocamento de distribuição documentado em docs/ANALISE_MODELO.md.
+ */
+export async function fetchDailyCovariates(pastDays: number = 92): Promise<DailyCovariate[]> {
+  const results = await Promise.all(
+    BASIN_COORDS.map(async (coord) => {
+      const url = new URL('https://api.open-meteo.com/v1/forecast');
+      url.searchParams.set('latitude', coord.latitude.toString());
+      url.searchParams.set('longitude', coord.longitude.toString());
+      url.searchParams.set('daily', 'precipitation_sum,temperature_2m_mean,et0_fao_evapotranspiration');
+      url.searchParams.set('past_days', String(pastDays));
+      url.searchParams.set('forecast_days', '7');
+      url.searchParams.set('timezone', 'America/Sao_Paulo');
+      const res = await fetch(url.toString(), { next: { revalidate: 1800 }, headers: { Accept: 'application/json' } });
+      if (!res.ok) throw new Error(`[Open-Meteo covariates] Status ${res.status}`);
+      return res.json();
+    })
+  );
+  const base = results[0].daily;
+  const todayLocal = new Date().toLocaleString('sv-SE', { timeZone: 'America/Sao_Paulo' }).substring(0, 10);
+  const out: DailyCovariate[] = [];
+  for (let i = 0; i < base.time.length; i++) {
+    let rain = 0, temp = 0, et0 = 0;
+    for (let c = 0; c < BASIN_COORDS.length; c++) {
+      const w = BASIN_COORDS[c].weight;
+      const d = results[c].daily;
+      rain += (d.precipitation_sum?.[i] ?? 0) * w;
+      temp += (d.temperature_2m_mean?.[i] ?? 18) * w;
+      et0 += (d.et0_fao_evapotranspiration?.[i] ?? 2.5) * w;
+    }
+    out.push({ date: base.time[i], rain: Number(rain.toFixed(1)), temp: Number(temp.toFixed(1)), et0: Number(et0.toFixed(2)), isForecast: base.time[i] > todayLocal });
+  }
+  return out;
+}
