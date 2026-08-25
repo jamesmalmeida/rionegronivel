@@ -52,8 +52,8 @@ export const metadata: Metadata = {
 import Image from "next/image";
 import AnimatedLogo from "@/components/animated-logo";
 import InstallPWABanner from "@/components/dashboard/install-pwa-banner";
-
-
+import { Analytics } from "@vercel/analytics/react";
+import { SpeedInsights } from "@vercel/speed-insights/next";
 export default function RootLayout({
   children,
 }: Readonly<{
@@ -116,8 +116,8 @@ export default function RootLayout({
             </p>
           </div>
         </footer>
-
-
+        <Analytics />
+        <SpeedInsights />
       </body>
     </html>
   );
