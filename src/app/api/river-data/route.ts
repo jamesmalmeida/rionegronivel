@@ -6,51 +6,15 @@ import { PRIMARY_STATION, type RiverDataPoint } from '@/lib/constants';
 export const dynamic = 'force-dynamic';
 
 /**
- * Gera dados simulados realistas para o Rio Negro (PR/SC).
- * Níveis típicos entre 4.0m e 7.5m, com variações suaves de cota, vazão e chuva.
+ * NUNCA fabricar dados. Se a telemetria da ANA estiver indisponível, o app
+ * devolve o último dado em cache (rotulado com a idade) ou declara a
+ * indisponibilidade — jamais um nível inventado apresentado como medição.
+ *
+ * Antes deste arquivo existia generateMockRiverData(), que gerava uma senoide
+ * entre 4,0 m e 7,5 m em torno de 4,85 m. Numa falha da ANA o painel exibia
+ * esse valor como "Nível do Rio em Tempo Real" — inclusive acima da cota de
+ * emergência (7,00 m), com chuva fictícia.
  */
-function generateMockRiverData(days: number): RiverDataPoint[] {
-  const points: RiverDataPoint[] = [];
-  const now = Date.now();
-
-  // Frequência amostral: mais detalhada para poucos dias, agregada para períodos longos
-  const stepHours = days <= 7 ? 2 : days <= 30 ? 6 : days <= 90 ? 12 : 24;
-  const totalPoints = Math.max(10, Math.floor((days * 24) / stepHours));
-
-  const baseLevel = 4.85; // Cota base próxima à normalidade
-  const waveAmplitude = 1.35; // Oscilação realista
-  const cycleHours = Math.max(48, days * 8);
-
-  for (let i = totalPoints; i >= 0; i--) {
-    const timestamp = now - i * stepHours * 3600 * 1000;
-    const hourOffset = (totalPoints - i) * stepHours;
-
-    // Função de onda harmônica com ruído controlado
-    const wave = Math.sin((hourOffset / cycleHours) * 2 * Math.PI) * waveAmplitude;
-    const secondaryWave = Math.sin((hourOffset / 19) * Math.PI) * 0.25;
-    const microNoise = (Math.cos(hourOffset * 0.8) * 0.08);
-
-    // Garante que o nível permaneça entre 4.0m e 7.5m
-    const rawLevel = baseLevel + wave + secondaryWave + microNoise;
-    const level = Number(Math.max(4.0, Math.min(7.5, rawLevel)).toFixed(2));
-
-    // Vazão proporcional ao nível (curva-chave simplificada do Rio Negro: Q ≈ a * h^2.4)
-    const flow = Number((Math.pow(level, 2.4) * 8.8 + Math.sin(hourOffset) * 5).toFixed(1));
-
-    // Precipitação intermitente simulada
-    const hasRain = (i % 13 === 0 || i % 19 === 0 || (i % 7 === 0 && level > 6.0));
-    const precipitation = hasRain ? Number((Math.abs(Math.sin(i * 1.5)) * 22 + 2).toFixed(1)) : 0;
-
-    points.push({
-      date: new Date(timestamp).toISOString(),
-      level,
-      flow: Math.max(50, flow),
-      precipitation,
-    });
-  }
-
-  return points;
-}
 
 interface CachedRiverEntry {
   data: RiverDataPoint[];
@@ -73,13 +37,14 @@ function formatAnaDate(date: Date): string {
 }
 
 export async function GET(request: Request) {
-  try {
-    const { searchParams } = new URL(request.url);
-    const daysParam = searchParams.get('days');
-    const parsedDays = parseInt(daysParam || '7', 10);
-    const days = isNaN(parsedDays) || parsedDays <= 0 ? 7 : Math.min(parsedDays, 365);
-    const forceRefresh = searchParams.get('refresh') === 'true';
+  // Fora do try: o catch precisa de `days` para servir o cache correspondente.
+  const { searchParams } = new URL(request.url);
+  const daysParam = searchParams.get('days');
+  const parsedDays = parseInt(daysParam || '7', 10);
+  const days = isNaN(parsedDays) || parsedDays <= 0 ? 7 : Math.min(parsedDays, 365);
+  const forceRefresh = searchParams.get('refresh') === 'true';
 
+  try {
     const now = Date.now();
     const cached = riverCache.get(days);
     if (!forceRefresh && cached && now - cached.timestamp < CACHE_TTL_MS) {
@@ -88,6 +53,7 @@ export async function GET(request: Request) {
           data: cached.data,
           latest: cached.latest,
           trend: cached.trend,
+          dataStatus: 'live' as const,
         },
         {
           headers: {
@@ -138,6 +104,7 @@ export async function GET(request: Request) {
     const responsePayload = {
       data: cleanData,
       latest,
+      dataStatus: 'live' as const,
       trend: {
         rate: trendResult.rateOfChange,
         direction: trendResult.direction,
@@ -151,29 +118,44 @@ export async function GET(request: Request) {
       });
     }
 
+    if (cleanData.length === 0) {
+      return staleOrUnavailable(days, 'A telemetria da ANA não retornou leituras para o período.');
+    }
+
     return NextResponse.json(responsePayload, {
       headers: {
         'Cache-Control': 'public, s-maxage=120, stale-while-revalidate=300',
       },
     });
   } catch (error) {
-    console.error('[API river-data] Erro crítico no endpoint, gerando dados de contingência:', error);
-
-    const fallbackData = generateMockRiverData(7);
-    const latest = fallbackData[fallbackData.length - 1];
-    const trendResult = calculateTrend(fallbackData);
-
-    return NextResponse.json({
-      data: fallbackData,
-      latest,
-      trend: {
-        rate: trendResult.rateOfChange,
-        direction: trendResult.direction,
-      },
-    }, {
-      headers: {
-        'Cache-Control': 'public, s-maxage=120, stale-while-revalidate=300',
-      },
-    });
+    console.error('[API river-data] Erro na consulta à ANA:', error);
+    return staleOrUnavailable(days, 'Falha ao consultar a telemetria da ANA.');
   }
+}
+
+/**
+ * Resposta quando não há leitura nova: devolve o cache em memória rotulado com
+ * a idade, ou declara indisponibilidade com HTTP 503. Nunca inventa números.
+ */
+function staleOrUnavailable(days: number, reason: string) {
+  const cached = riverCache.get(days);
+  if (cached && cached.data.length > 0) {
+    const ageMinutes = Math.round((Date.now() - cached.timestamp) / 60000);
+    return NextResponse.json({
+      data: cached.data,
+      latest: cached.latest,
+      trend: cached.trend,
+      dataStatus: 'cached' as const,
+      dataAgeMinutes: ageMinutes,
+      notice: `${reason} Exibindo a última leitura recebida, de ${ageMinutes} min atrás.`,
+    }, { headers: { 'Cache-Control': 'no-store' } });
+  }
+
+  return NextResponse.json({
+    data: [],
+    latest: null,
+    trend: { rate: 0, direction: 'stable' as const },
+    dataStatus: 'unavailable' as const,
+    notice: `${reason} Nenhum dado recente disponível — consulte a Defesa Civil ou o SNIRH.`,
+  }, { status: 503, headers: { 'Cache-Control': 'no-store' } });
 }

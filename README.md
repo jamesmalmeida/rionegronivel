@@ -21,7 +21,7 @@ Monitoramento em tempo real do nível do Rio Negro utilizando dados telemétrico
 npm run backtest
 ```
 
-Executa o motor de projeção contra os dados observados de 2026 (`docs/`) e o evento extremo de 2014, comparando com a persistência e reportando MAE/RMSE/viés por horizonte e acertos por limiar. Metodologia, calibração e comparação com a literatura em [docs/ANALISE_MODELO.md](docs/ANALISE_MODELO.md).
+Executa o motor de projeção contra os dados observados de 2026 (`docs/`) e o evento extremo de 2014, comparando com a persistência e reportando MAE/RMSE/viés por horizonte, cobertura da faixa de incerteza e acertos por limiar. Metodologia, calibração e comparação com a literatura em [docs/ANALISE_MODELO.md](docs/ANALISE_MODELO.md).
 
 ### Modo LSTM
 
@@ -29,6 +29,7 @@ Executa o motor de projeção contra os dados observados de 2026 (`docs/`) e o e
 npm run backtest:lstm          # persistência × conceitual × LSTM (1940–2026)
 python3 scripts/baixar_series_treino.py   # (opcional) refaz data/rio_negro_diario.csv.gz
 npm run train:lstm             # retreina o ensemble (5 sementes) e exporta src/data/lstm-weights.json (PyTorch, CPU)
+npm run calibrate:bands        # recalibra as faixas de incerteza (quantis empíricos dos resíduos)
 ```
 
 Ensemble de 5 redes LSTM treinado em 87 anos de cotas diárias da ANA + reanálise ERA5, com inferência em TypeScript puro (sem dependências); a banda de incerteza combina o espalhamento entre membros com os resíduos de teste. Ative com `GET /api/weather-forecast?model=lstm` ou `FORECAST_MODEL=lstm`. O padrão continua sendo o motor conceitual.

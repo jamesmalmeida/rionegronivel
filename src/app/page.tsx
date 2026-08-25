@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import NavigationTabs, { type TabId } from '@/components/dashboard/navigation-tabs';
 import HeroSection from '@/components/dashboard/hero-section';
+import DataUnavailableNotice from '@/components/dashboard/data-unavailable-notice';
 import RiskGauge from '@/components/dashboard/risk-gauge';
 import FloodRuler from '@/components/dashboard/flood-ruler';
 import StatsCards from '@/components/dashboard/stats-cards';
@@ -50,6 +51,10 @@ interface RiverResponse {
   data: RiverDataPoint[];
   latest: RiverDataPoint | null;
   trend: { rate: number; direction: 'rising' | 'stable' | 'falling' };
+  /** 'live' = leitura recente; 'cached' = última recebida; 'unavailable' = sem dado. */
+  dataStatus?: 'live' | 'cached' | 'unavailable';
+  dataAgeMinutes?: number;
+  notice?: string;
 }
 
 interface PrecipResponse {
@@ -64,6 +69,8 @@ interface StatsResponse {
 
 interface ForecastApiResponse {
   success: boolean;
+  dataStatus?: 'live' | 'river_unavailable' | 'weather_unavailable';
+  notice?: string;
   weather: WeatherForecastResponse;
   projection: HydrologicalProjectionResult;
   chartData: CombinedChartPoint[];
@@ -103,13 +110,14 @@ export default function DashboardPage() {
 
     // 1. River Data (Prioridade Máxima: Nível em tempo real)
     fetch(`/api/river-data?days=${period}${refreshParam}`)
-      .then((res) => (res.ok ? res.json() : null))
+      // Também lê corpo de resposta 503: é ele que traz o aviso de indisponibilidade
+      .then((res) => res.json().catch(() => null))
       .then((data: RiverResponse | null) => {
         if (data) {
           setRiverData(data);
-          setPeriodCache((prev) => ({ ...prev, [period]: data }));
+          if (data.latest) setPeriodCache((prev) => ({ ...prev, [period]: data }));
           try {
-            localStorage.setItem(STORAGE_KEYS.RIVER, JSON.stringify(data));
+            if (data.latest) localStorage.setItem(STORAGE_KEYS.RIVER, JSON.stringify(data));
           } catch (_) {}
         }
       })
@@ -117,12 +125,12 @@ export default function DashboardPage() {
 
     // 2. Previsão e Projeção do Tempo
     fetch(`/api/weather-forecast${forceRefresh ? '?refresh=true' : ''}`)
-      .then((res) => (res.ok ? res.json() : null))
+      .then((res) => res.json().catch(() => null))
       .then((data: ForecastApiResponse | null) => {
         if (data) {
           setForecastData(data);
           try {
-            localStorage.setItem(STORAGE_KEYS.FORECAST, JSON.stringify(data));
+            if (data.success) localStorage.setItem(STORAGE_KEYS.FORECAST, JSON.stringify(data));
           } catch (_) {}
         }
       })
@@ -235,6 +243,10 @@ export default function DashboardPage() {
     };
   }, [fetchAllData, period]);
 
+  // Nunca exibir número fabricado: sem leitura real, o painel declara a indisponibilidade.
+  const riverUnavailable = !riverData?.latest;
+  const riverStale = riverData?.dataStatus === 'cached';
+  const dataNotice = riverData?.notice ?? forecastData?.notice;
   const currentLevel = riverData?.latest?.level ?? forecastData?.currentLevel ?? 0;
   const trend = riverData?.trend ?? { rate: 0, direction: 'stable' as const };
   const riskLevel: RiskLevel = classifyRisk(currentLevel);
@@ -299,7 +311,23 @@ export default function DashboardPage() {
       {/* ========================================================================= */}
       {activeTab === 'live' && (
         <div className="space-y-4 sm:space-y-6 animate-in fade-in duration-200">
+          {/* Aviso honesto quando a telemetria falha (nunca exibir número fabricado) */}
+          {riverUnavailable && (
+            <DataUnavailableNotice
+              kind="unavailable"
+              message={dataNotice ?? 'Não foi possível obter a cota medida na estação 65100001 da ANA. Nenhum valor é exibido no lugar do dado real.'}
+            />
+          )}
+          {!riverUnavailable && riverStale && (
+            <DataUnavailableNotice
+              kind="cached"
+              ageMinutes={riverData?.dataAgeMinutes}
+              message={dataNotice ?? 'A telemetria não respondeu na última consulta. O nível mostrado é a leitura mais recente recebida.'}
+            />
+          )}
+
           {/* 1. Destaque Visual: Cartão Principal Unificado + Termômetro de Risco */}
+          {!riverUnavailable && (
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 sm:gap-6">
             <div className="lg:col-span-2">
               <HeroSection
@@ -317,13 +345,15 @@ export default function DashboardPage() {
               <RiskGauge level={currentLevel} maxLevel={10} />
             </div>
           </div>
+          )}
 
           {/* 2. Régua Prática de Inundação: O que acontece na cidade? */}
-          {currentLevel >= 4 && (
+          {!riverUnavailable && currentLevel >= 4 && (
             <FloodRuler currentLevel={currentLevel} trend={trend} />
           )}
 
           {/* 3. Cartões de Resumo Rápido & Indicadores Exclusivos */}
+          {!riverUnavailable && (
           <StatsCards
             currentLevel={currentLevel}
             flow={riverData?.latest?.flow}
@@ -333,6 +363,7 @@ export default function DashboardPage() {
             daysSinceFlood={floodDays}
             annualFloodRisk={annualFloodRisk}
           />
+          )}
         </div>
       )}
 
@@ -389,11 +420,18 @@ export default function DashboardPage() {
               />
             </>
           ) : (
-            <div className="p-8 text-center bg-white rounded-2xl border border-slate-200">
-              <p className="text-sm text-slate-500 font-medium">
-                Carregando previsão do tempo e projeções...
-              </p>
-            </div>
+            forecastData && forecastData.success === false ? (
+              <DataUnavailableNotice
+                kind="unavailable"
+                message={forecastData.notice ?? 'A projeção depende da telemetria da ANA e da previsão do tempo. Um dos dois serviços não respondeu — nenhuma projeção é exibida com dados fabricados.'}
+              />
+            ) : (
+              <div className="p-8 text-center bg-white rounded-2xl border border-slate-200">
+                <p className="text-sm text-slate-500 font-medium">
+                  Carregando previsão do tempo e projeções...
+                </p>
+              </div>
+            )
           )}
 
           {/* Gráfico de Chuva Recente e Acumulada */}

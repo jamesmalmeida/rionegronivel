@@ -3,6 +3,7 @@
 // ============================================================
 
 import { RISK_THRESHOLDS, RiskLevel } from './constants';
+import { predictiveBand, exceedanceProbability, rain3dForHorizon } from './uncertainty';
 import { DailyWeatherForecast, HourlyWeatherForecast } from './weather-api';
 
 export interface ProjectedDay {
@@ -110,13 +111,6 @@ export const MODEL_PARAMS = {
   SOIL_MOISTURE_DRY: 0.38,
   SOIL_MOISTURE_WET: 0.50,
   SOIL_MOISTURE_WEIGHT: 0.5,
-  /**
-   * Desvio-padrão do erro por horizonte (m), estimado nos resíduos do backtest
-   * de 2026 (h=1..6). Escalado pela chuva prevista (erros são maiores em eventos).
-   */
-  SIGMA_BY_HORIZON: [0.0, 0.24, 0.42, 0.51, 0.57, 0.62, 0.65, 0.70],
-  SIGMA_RAIN_FACTOR: 0.02, // +2% de σ por mm de chuva acumulada em 3 dias (em 2014, σ observado ≈ 1,0–1,5 m)
-  SIGMA_RAIN_CAP: 3.0,
 } as const;
 
 /** Função de distribuição acumulada da Normal padrão (aprox. de Abramowitz & Stegun 7.1.26, erro < 1,5e-7). */
@@ -270,14 +264,11 @@ export function calculateHydrologicalForecast(
     runningLevel = Math.max(P.FLOOR_LEVEL, runningLevel - recession + rainContributions[i] + inertia);
     const expected = Number(runningLevel.toFixed(2));
 
-    // ---- 4. Incerteza: σ por horizonte × fator de chuva prevista (3 dias) ----
-    const rain3d = contributingRain.slice(Math.max(0, i - 2), i + 1).reduce((a, b) => a + b, 0);
-    const sigmaBase = P.SIGMA_BY_HORIZON[Math.min(i, P.SIGMA_BY_HORIZON.length - 1)];
-    const sigma = sigmaBase * Math.min(P.SIGMA_RAIN_CAP, 1 + P.SIGMA_RAIN_FACTOR * rain3d);
-
-    // Banda: percentis 10 e 90 (±1,28σ); a superior é assimétrica (resíduos de subida são maiores)
-    const minLvl = Number(Math.max(P.FLOOR_LEVEL, expected - 1.28 * sigma).toFixed(2));
-    const maxLvl = Number((expected + 1.28 * sigma * 1.2).toFixed(2));
+    // ---- 4. Incerteza: quantis empíricos dos resíduos (ver src/lib/uncertainty.ts) ----
+    const rain3d = rain3dForHorizon(contributingRain, i);
+    const band = predictiveBand('conceptual', i, rain3d, expected, P.FLOOR_LEVEL);
+    const minLvl = band.min;
+    const maxLvl = band.max;
 
     if (maxLvl > maxProjected) {
       maxProjected = maxLvl;
@@ -285,12 +276,9 @@ export function calculateHydrologicalForecast(
       peakDayOfWeek = dayForecast.dayOfWeek;
     }
 
-    // ---- 5. Probabilidade de superação: P(h ≥ limiar) = 1 − Φ((limiar − h)/σ) ----
-    const exceedProb = (threshold: number) =>
-      Math.round(100 * (1 - normalCdf((threshold - expected) / (sigma * 1.1))));
-
-    const floodProb = Math.min(99, Math.max(1, exceedProb(RISK_THRESHOLDS.EMERGENCY)));
-    const alertProb = Math.min(99, Math.max(1, exceedProb(RISK_THRESHOLDS.ALERT)));
+    // ---- 5. Probabilidade de superação: F_e(esperado − limiar) sobre os resíduos ----
+    const floodProb = exceedanceProbability('conceptual', i, rain3d, expected, RISK_THRESHOLDS.EMERGENCY);
+    const alertProb = exceedanceProbability('conceptual', i, rain3d, expected, RISK_THRESHOLDS.ALERT);
 
     if (floodProb > maxFloodProb) maxFloodProb = floodProb;
     if (alertProb > maxAlertProb) maxAlertProb = alertProb;

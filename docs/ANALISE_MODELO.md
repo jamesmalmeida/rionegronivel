@@ -42,7 +42,7 @@ Causas identificadas no v1, em ordem de impacto:
 3. **Kernel com pico atrasado.** Correlação chuva×Δnível em 2026: 0,56 (lag 0), 0,60 (lag 1), 0,10 (lag 2), negativa a partir de lag 3. A v1 colocava 60% da resposta nos lags 2–4, atrasando o início das cheias em ~2 dias (29/06/2026: observado 4,56 m em +2, previsto 3,02 m). A "ascensão de 7 a 15 dias" citada da dissertação refere-se ao intervalo entre cruzar a cota média e o pico em eventos com múltiplos dias de chuva (Quadro 9 de John, 2021), não ao tempo de resposta a uma chuva.
 4. **Umidade do solo mal escalada.** O campo `soil_moisture_7_to_28cm` do Open-Meteo para a bacia varia entre 0,41 e 0,51 m³/m³ (ERA5-Land, fev–ago/2026; previsão atual ≈ 0,43). O mapeamento `CN = 45 + 110·θ` saturava (CN ≈ 95–98) o ano inteiro, e o card "Fatores Agravantes" classificava o solo como "Crítico" (> 0,35) permanentemente.
 5. **Probabilidade por tabela discreta** e bandas não calibradas: a banda "±σ" não correspondia a nenhum quantil verificado.
-6. **`generateFallbackForecast()`** fabrica uma semana com 35 mm de chuva e 95% de probabilidade quando o Open-Meteo falha — uma indisponibilidade da API produz uma cheia inventada no painel. (Não alterado neste PR; recomenda-se sinalizar a projeção como indisponível.)
+6. **Dados fabricados apresentados como medição** (corrigido — ver §7): `generateFallbackForecast()` inventava uma semana com 35 mm de chuva a 95% de probabilidade, `generateMockRiverData()` gerava uma senoide entre 4,0 m e 7,5 m servida como "Nível do Rio em Tempo Real", e a rota de projeção usava 4,85 m fixos com um histórico sintético quando a telemetria falhava.
 
 ---
 
@@ -137,7 +137,7 @@ Ordenado por razão ganho/esforço.
 1. **Arquivar previsões emitidas** (`projection` + `weather` a cada execução, em KV/Blob) para permitir verificação operacional real: Brier score e diagrama de confiabilidade de `alertProbability`, CRPS da banda. Sem isso, nenhuma afirmação sobre a qualidade do sistema em produção é verificável.
 2. **Estação de montante.** Identificar no inventário ANA (`HidroInventarioEstacoes`) a estação telemétrica mais próxima a montante no rio Negro/Negrinho, estimar defasagem por correlação cruzada e alimentar `upstreamTrendRate` (ou, melhor, substituir a inércia por regressão com defasagem do nível de montante).
 3. **Ensemble Open-Meteo.** Rodar o motor para cada membro de ICON-EPS/GFS-ENS e derivar `alertProbability` como fração de membros acima do limiar; manter σ hidrológico dos resíduos somado em quadratura.
-4. **Fallback honesto.** Quando o Open-Meteo falhar, marcar a projeção como indisponível em vez de fabricar chuva.
+4. ~~Fallback honesto~~ — **implementado (§7)**.
 5. **Análise de frequência.** Adotar GEV por L-momentos na série completa 1930–2025, testar tendência (Mann-Kendall) e, se significativa, GEV não-estacionária; apresentar Gumbel como comparação. Reportar intervalos de confiança (bootstrap) dos quantis de 50–100 anos.
 6. ~~LSTM single-basin~~ — **implementado como modo opcional (§5)**. Próximos passos do LSTM: entrada de estação de montante, treino com chuva *prevista* arquivada (em vez de ERA5) para absorver o erro meteorológico.
 
@@ -207,6 +207,110 @@ Replay de 2014 (+2 d, ensemble): 08/06 → 12,04 m (obs. 13,08; v2 11,15); 09/06
 
 ---
 
+## 6. Calibração empírica das faixas de incerteza
+
+### 6.1 O defeito
+
+A versão anterior derivava a faixa de uma hipótese gaussiana: `SIGMA_BY_HORIZON` (desvio-padrão de **todos** os resíduos do backtest), multiplicado por um fator de chuva e aplicado como ±1,28σ. Medindo a cobertura real dessa faixa no teste 2017–2026:
+
+| Horizonte | Cobertura | Alvo | Largura |
+|---|---|---|---|
+| +1 d | 91,1% | 80% | 0,76 m |
+| +2 d | 92,7% | 80% | 1,37 m |
+| +3 d | 92,2% | 80% | 1,63 m |
+| +5 d | 91,7% | 80% | 1,92 m |
+| +6 d | 91,6% | 80% | 1,99 m |
+
+Cerca do dobro da largura necessária. A causa é estatística: a distribuição de resíduos é **de cauda pesada e assimétrica** — na maioria dos dias o erro é de centímetros, nos dias de cheia é de metros. O desvio-padrão fica inflado pela cauda, de modo que ±1,28σ num dia comum é muito mais largo que o p10–p90 real.
+
+Separando por chuva prevista (horizonte +3 d), o defeito aparece invertido nos extremos:
+
+| Chuva em 3 dias | n | Cobertura | Largura necessária |
+|---|---|---|---|
+| < 5 mm | 1.454 | 95,2% | 0,44 m (a faixa tinha 1,37 m) |
+| 5–20 mm | 1.046 | 95,2% | 0,85 m |
+| 20–50 mm | 675 | 85,0% | 1,81 m |
+| > 50 mm | 99 | **65,6%** | 3,05 m |
+
+**A faixa era larga demais justamente quando não havia risco, e estreita demais quando havia** — em chuva forte ela deixava o observado de fora em um terço dos casos.
+
+Há ainda assimetria: os resíduos são p10 = −0,24 / p90 = +0,17 em +1 d, ou seja, o modelo erra mais **para baixo** (subestima subidas). O alargamento fixo de 20% para cima ia na direção certa, com a base errada.
+
+### 6.2 A correção
+
+`src/lib/uncertainty.ts` substitui σ gaussiano por **quantis empíricos dos resíduos**, condicionados a horizonte e chuva prevista em 3 dias (faixas < 5, 5–20, 20–50, > 50 mm, interpoladas linearmente). Sendo `e = previsto − observado`:
+
+$$h_{\min} = h - q_{90}(e), \qquad h_{\max} = h - q_{10}(e)$$
+$$\Pr(h_{\text{obs}} \ge L) = F_e(h - L)$$
+
+com `F_e` a distribuição acumulada empírica interpolada. A assimetria da faixa deixa de ser um fator arbitrário e passa a vir dos dados. É a abordagem padrão de pós-processamento estatístico em previsão operacional (Weerts et al., 2011; Han et al., 2019), no lugar de uma normal assumida.
+
+A tabela vive em `src/data/band-calibration.json`, gerada por `npm run calibrate:bands` (`scripts/calibrate_bands.ts`), com os dois modelos calibrados separadamente.
+
+### 6.3 Verificação do método em dados retidos
+
+Calibrando em 2017–2023 e medindo a cobertura em **2024–2026** (~925 previsões por horizonte, nunca usadas na calibração):
+
+| Horizonte | Conceitual: cobertura / largura | LSTM: cobertura / largura |
+|---|---|---|
+| +1 d | 81,0% / 0,44 m | 79,9% / 0,37 m |
+| +2 d | 79,6% / 0,75 m | 79,1% / 0,65 m |
+| +3 d | 79,7% / 0,98 m | 78,6% / 0,79 m |
+| +5 d | 80,3% / 1,21 m | 80,2% / 0,98 m |
+| +6 d | 80,6% / 1,30 m | 79,7% / 1,06 m |
+| +7 d | — | 79,0% / 1,09 m |
+
+Cobertura entre 78,4% e 81,0% contra um alvo de 80%, com faixas ~45% mais estreitas. A tabela publicada é reajustada com todo o período 2017–2026 depois dessa verificação.
+
+Efeito prático na projeção em produção (25/08/2026, rio a 2,17 m):
+
+| Dia | Chuva prevista | Largura antes | Largura depois |
+|---|---|---|---|
+| +1 | 0,4 mm | 0,68 m | **0,20 m** |
+| +2 | 0 mm | 1,19 m | **0,29 m** |
+| +4 | 1,2 mm | 1,63 m | **0,55 m** |
+| +5 | 22,5 mm | 2,44 m | **1,37 m** |
+| +6 | 35,4 mm | 3,85 m | **2,81 m** |
+
+A faixa passa a estreitar em tempo seco e abrir com a chuva prevista — que é a informação que ela deve transmitir.
+
+### 6.4 O espalhamento do ensemble carrega informação?
+
+Sim, moderadamente: a correlação entre o espalhamento das 5 sementes e o erro absoluto da média é **0,42 (+1 d), 0,49 (+3 d), 0,53 (+5 d)**. Mas o espalhamento é pequeno em valor absoluto (0,036–0,064 m contra erros de 0,12–0,33 m) e somá-lo por cima de uma faixa já calibrada degradaria a cobertura. A escolha atual é deixá-lo embutido nos quantis empíricos e **não** somá-lo separadamente; condicionar os quantis também no espalhamento é o refinamento natural (exige mais dados por célula). `predictiveBand()` aceita um parâmetro `extraSigma` para essa evolução, hoje não utilizado.
+
+### 6.5 Limitações
+
+- A calibração usa **chuva observada** (ERA5). Em operação, o erro da previsão meteorológica se soma, então a cobertura real tende a ser um pouco menor que a nominal.
+- A faixa > 50 mm tem só 100 amostras (+3 d); nela os quantis herdam a forma da faixa anterior escalada, sinalizado em `n` na própria tabela.
+- No backtest de 2026 (`npm run backtest`, que usa a chuva do pluviômetro da estação, não a de bacia) a cobertura fica em 74–79% — coerente, mas indica que a condicionante de chuva é sensível à fonte usada.
+
+---
+
+## 7. Fallbacks honestos: nenhum número fabricado
+
+O app tinha três pontos que apresentavam dados inventados como se fossem medição:
+
+| Onde | O que fabricava | Consequência |
+|---|---|---|
+| `api/river-data` → `generateMockRiverData()` | senoide entre 4,0 m e 7,5 m em torno de 4,85 m, com chuva fictícia | numa falha da ANA, o cartão "Nível do Rio em Tempo Real" exibia esse valor — podendo passar da cota de emergência (7,00 m) |
+| `api/weather-forecast` | `currentLevel = 4,85 m` fixo + histórico sintético (`nível − i × 0,15`) | projeção completa construída sobre um estado inventado, com tendência de alta falsa |
+| `weather-api` → `generateFallbackForecast()` | semana com até 35 mm/dia a 95% de probabilidade | indisponibilidade do Open-Meteo virava previsão de cheia |
+
+Esse comportamento foi observado em produção em 25/08/2026: a API servia `currentLevel: 4.85` com histórico 4,40 / 4,55 / 4,70 (exatamente a rampa sintética) enquanto o rio real estava em 2,17 m.
+
+**Correção.** Nenhum dado é fabricado. Em vez disso:
+
+- `api/river-data` devolve `dataStatus: 'live' | 'cached' | 'unavailable'`. Sem leitura nova, serve a última recebida **rotulada com a idade** (`dataAgeMinutes`) ou responde HTTP 503 com `notice`.
+- `api/weather-forecast` responde 503 com `dataStatus: 'river_unavailable'` ou `'weather_unavailable'` e **não** emite projeção.
+- `fetchWeatherForecast()` lança `WeatherUnavailableError` em vez de inventar uma semana de chuva.
+- A interface (`DataUnavailableNotice`) mostra um aviso explícito no lugar do número, com o telefone da Defesa Civil, e a aba de projeção informa a indisponibilidade em vez de "Carregando..." indefinido.
+
+Verificado ponta a ponta apontando os endpoints da ANA para um host inacessível: ambas as rotas retornam 503 com aviso, e a interface exibe o cartão de indisponibilidade sem nenhum valor numérico.
+
+**Pendência conhecida:** o selo "AO VIVO" no cabeçalho é estático (`layout.tsx`, server component) e continua verde durante uma indisponibilidade; torná-lo reativo exige mover o estado de dados para um contexto compartilhado.
+
+---
+
 ## Referências
 
 - Anghel, C. G. (2024). Revisiting the use of the Gumbel distribution: a comprehensive statistical analysis regarding modeling extremes and rare events. *Mathematics*, 12(16), 2466. https://doi.org/10.3390/math12162466
@@ -228,5 +332,6 @@ Replay de 2014 (+2 d, ensemble): 08/06 → 12,04 m (obs. 13,08; v2 11,15); 09/06
 - Nevo, S. et al. (2022). Flood forecasting with machine learning models in an operational framework. *Hydrology and Earth System Sciences*, 26, 4013–4032.
 - Pappenberger, F. et al. (2015). How do I know if my forecasts are better? Using benchmarks in hydrological ensemble prediction. *Journal of Hydrology*, 522, 697–713.
 - Tucci, C. E. M. (2005). *Hidrologia: Ciência e Aplicação*. 3ª ed. UFRGS/ABRH.
+- Weerts, A. H.; Winsemius, H. C.; Verkade, J. S. (2011). Estimation of predictive hydrological uncertainty using quantile regression. *Hydrology and Earth System Sciences*, 15, 255–265.
 - Wu, W. et al. (2020). Ensemble flood forecasting: current status and future opportunities. *WIREs Water*, 7(3), e1432.
 - Yegin, M. et al. (2025). Nonstationary frequency analysis of annual maximum flow series: climate change versus land use/land cover change. *Water Resources Management*.
