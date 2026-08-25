@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
-import { fetchWeatherForecast } from '@/lib/weather-api';
+import { fetchWeatherForecast, fetchDailyCovariates } from '@/lib/weather-api';
+import { calculateLstmForecast, lstmModelInfo, type LstmDayInput } from '@/lib/lstm-forecast';
 import { calculateHydrologicalForecast } from '@/lib/hydrological-forecast';
 import { fetchTelemetricData, fetchHistoricalData } from '@/lib/ana-api';
 import { cleanRiverData, calculateTrend, getLatestReading } from '@/lib/data-processing';
@@ -32,13 +33,18 @@ export interface CombinedChartPoint {
   weatherIcon?: string;
 }
 
-let forecastCache: { data: any; timestamp: number } | null = null;
+/** Modelo padrão: 'conceptual' (motor calibrado) ou 'lstm'. Sobrescrevível por ?model= */
+const DEFAULT_MODEL = (process.env.FORECAST_MODEL === 'lstm' ? 'lstm' : 'conceptual') as 'conceptual' | 'lstm';
+
+const forecastCaches: Record<string, { data: unknown; timestamp: number } | null> = {};
 const FORECAST_CACHE_TTL = 5 * 60 * 1000; // 5 minutos de cache em memória
 
 export async function GET(request: Request) {
   try {
     const { searchParams } = new URL(request.url);
     const forceRefresh = searchParams.get('refresh') === 'true';
+    const model: 'conceptual' | 'lstm' = searchParams.get('model') === 'lstm' ? 'lstm' : searchParams.get('model') === 'conceptual' ? 'conceptual' : DEFAULT_MODEL;
+    const forecastCache = forecastCaches[model];
 
     if (!forceRefresh && forecastCache && Date.now() - forecastCache.timestamp < FORECAST_CACHE_TTL) {
       return NextResponse.json(forecastCache.data, {
@@ -53,7 +59,10 @@ export async function GET(request: Request) {
 
     // 2. Busca telemetria recente do rio para sincronizar com o estado atual
     const endDate = new Date();
-    const startDate = new Date(endDate.getTime() - 4 * 24 * 60 * 60 * 1000); // Últimos 4 dias
+    // Últimos 12 dias (conceitual): os 3 últimos alimentam o gráfico; todos alimentam o índice
+    // de precipitação antecedente. O modo LSTM precisa de até 90 dias de nível.
+    const historyDays = model === 'lstm' ? 95 : 12;
+    const startDate = new Date(endDate.getTime() - historyDays * 24 * 60 * 60 * 1000);
 
     const startStr = formatAnaDate(startDate);
     const endStr = formatAnaDate(endDate);
@@ -77,25 +86,78 @@ export async function GET(request: Request) {
     const currentLevel = latestReading ? latestReading.level : 4.85;
     const trendRate = trend ? trend.rateOfChange : 0;
 
-    // Calcula chuva recente acumulada das últimas 24h
+    // Chuva recente (24h) e chuvas diárias antecedentes (ontem, anteontem, ...)
+    // medidas no pluviômetro da própria estação telemétrica.
+    const antecedentDailyRain: number[] = [];
+    let rainTodaySoFar = 0;
     if (cleanedRiver.length > 0) {
       const nowMs = Date.now();
       const last24hPoints = cleanedRiver.filter(
         (p) => nowMs - new Date(p.date).getTime() <= 24 * 60 * 60 * 1000
       );
       recentRain24h = last24hPoints.reduce((acc, p) => acc + (p.precipitation || 0), 0);
+
+      const rainByDay = new Map<string, number>();
+      for (const p of cleanedRiver) {
+        const dayKey = p.date.substring(0, 10); // YYYY-MM-DD (horário local da ANA)
+        rainByDay.set(dayKey, (rainByDay.get(dayKey) || 0) + (p.precipitation || 0));
+      }
+      const todayKey = new Date().toLocaleString('sv-SE', { timeZone: 'America/Sao_Paulo' }).substring(0, 10);
+      rainTodaySoFar = rainByDay.get(todayKey) || 0;
+      for (let d = 1; d <= 12; d++) {
+        const key = new Date(Date.now() - d * 24 * 60 * 60 * 1000)
+          .toLocaleString('sv-SE', { timeZone: 'America/Sao_Paulo' })
+          .substring(0, 10);
+        antecedentDailyRain.push(rainByDay.get(key) || 0);
+      }
     }
 
-    // 3. Executa a projeção hidrológica
-    const projection = calculateHydrologicalForecast(
+    // 3. Executa a projeção hidrológica (motor conceitual calibrado, ou LSTM se solicitado)
+    let projection = calculateHydrologicalForecast(
       currentLevel,
       trendRate,
       weatherData.daily,
       recentRain24h,
       weatherData.currentSoilMoisture,
-      0, // upstreamTrendRate
-      weatherData.hourly // forecastHourly
+      0, // upstreamTrendRate (sem estação de montante integrada ainda)
+      weatherData.hourly, // forecastHourly
+      { antecedentDailyRain, rainTodaySoFar }
     );
+
+    let modelUsed: string = 'conceptual';
+    let modelNote: string | undefined;
+    if (model === 'lstm') {
+      try {
+        const cov = await fetchDailyCovariates(92);
+        const levelByDay = new Map<string, number[]>();
+        for (const p of cleanedRiver) {
+          const k = p.date.substring(0, 10);
+          if (!levelByDay.has(k)) levelByDay.set(k, []);
+          levelByDay.get(k)!.push(p.level);
+        }
+        const todayKey = new Date().toLocaleString('sv-SE', { timeZone: 'America/Sao_Paulo' }).substring(0, 10);
+        const pastDays: LstmDayInput[] = cov
+          .filter((c) => c.date <= todayKey)
+          .map((c) => {
+            const lv = levelByDay.get(c.date);
+            return { date: c.date, rain: c.rain, temp: c.temp, et0: c.et0, level: lv && lv.length ? lv.reduce((a, b) => a + b, 0) / lv.length : undefined };
+          });
+        // Ancora o dia de hoje no nível medido mais recente
+        if (pastDays.length) pastDays[pastDays.length - 1].level = currentLevel;
+        const knownDays = pastDays.filter((d) => d.level !== undefined).length;
+        if (knownDays < 10) throw new Error(`histórico de nível insuficiente (${knownDays} dias)`);
+        const futureCov = cov.filter((c) => c.date > todayKey).map((c) => ({ temp: c.temp, et0: c.et0 }));
+        const lstm = calculateLstmForecast(pastDays, weatherData.daily, futureCov);
+        // Mantém a interpolação horária do motor conceitual (o LSTM é diário)
+        projection = { ...lstm, projectedHours: projection.projectedHours };
+        modelUsed = 'lstm';
+        modelNote = `LSTM ${lstmModelInfo().hidden} unidades, ${knownDays} dias de histórico`;
+      } catch (e) {
+        console.warn('[API weather-forecast] Modo LSTM indisponível, usando motor conceitual:', e);
+        modelUsed = 'conceptual';
+        modelNote = 'LSTM indisponível; projeção do motor conceitual';
+      }
+    }
 
     // 4. Monta a série temporal unificada para o gráfico (Passado observado + Ponto Hoje + Projeção Futura)
     const chartData: CombinedChartPoint[] = [];
@@ -287,10 +349,12 @@ export async function GET(request: Request) {
       hourlyChartData,
       currentLevel,
       soilMoisture: weatherData.currentSoilMoisture,
+      model: modelUsed,
+      modelNote,
       lastUpdated: new Date().toISOString(),
     };
 
-    forecastCache = {
+    forecastCaches[model] = {
       data: payload,
       timestamp: Date.now(),
     };
