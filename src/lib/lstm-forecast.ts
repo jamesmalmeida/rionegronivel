@@ -18,15 +18,24 @@ import { normalCdf } from './hydrological-forecast';
 import type { HydrologicalProjectionResult, ProjectedDay } from './hydrological-forecast';
 import type { DailyWeatherForecast } from './weather-api';
 
-interface LstmWeights {
-  meta: { hidden: number; past_days: number; horizon: number; target: 'level' | 'delta'; features: string[] };
-  norm: { mean: number[]; std: number[] };
+interface LstmMember {
   lstm: { W_ih: number[][]; W_hh: number[][]; b_ih: number[]; b_hh: number[] };
   head: { W: number[][]; b: number[] };
+}
+
+interface LstmWeights {
+  meta: { hidden: number; past_days: number; horizon: number; target: 'level' | 'delta'; features: string[]; seeds?: number[] };
+  norm: { mean: number[]; std: number[] };
+  /** Ensemble de sementes (formato atual). */
+  members?: LstmMember[];
+  /** Compatibilidade com o formato de membro único. */
+  lstm?: LstmMember['lstm'];
+  head?: LstmMember['head'];
   sigma_by_horizon: number[];
 }
 
 const W = weightsJson as unknown as LstmWeights;
+const MEMBERS: LstmMember[] = W.members ?? (W.lstm && W.head ? [{ lstm: W.lstm, head: W.head }] : []);
 
 /** Um dia de covariáveis meteorológicas (passado observado/analisado ou futuro previsto). */
 export interface LstmDayInput {
@@ -51,10 +60,10 @@ function dayOfYear(date: string): number {
 }
 
 /**
- * Forward pass do LSTM. `past` são os dias até hoje (inclusive, cronológicos),
+ * Forward pass de UM membro. `past` são os dias até hoje (inclusive, cronológicos),
  * `future` os 7 dias seguintes. Retorna os níveis previstos (m) para +1..+7.
  */
-export function lstmPredictLevels(past: LstmDayInput[], future: LstmDayInput[]): number[] {
+function lstmForwardMember(member: LstmMember, past: LstmDayInput[], future: LstmDayInput[]): number[] {
   const { hidden, past_days: P, horizon: Hn, target } = W.meta;
   if (past.length === 0) throw new Error('LSTM: histórico de nível vazio');
   if (future.length < Hn) throw new Error(`LSTM: são necessários ${Hn} dias de previsão`);
@@ -69,7 +78,7 @@ export function lstmPredictLevels(past: LstmDayInput[], future: LstmDayInput[]):
 
   const nIn = W.meta.features.length;
   const { mean, std } = W.norm;
-  const { W_ih, W_hh, b_ih, b_hh } = W.lstm;
+  const { W_ih, W_hh, b_ih, b_hh } = member.lstm;
 
   let h = new Array<number>(hidden).fill(0);
   let c = new Array<number>(hidden).fill(0);
@@ -112,8 +121,8 @@ export function lstmPredictLevels(past: LstmDayInput[], future: LstmDayInput[]):
     c = cNew;
 
     if (isFuture) {
-      let y = W.head.b[0];
-      for (let k = 0; k < hidden; k++) y += W.head.W[0][k] * h[k];
+      let y = member.head.b[0];
+      for (let k = 0; k < hidden; k++) y += member.head.W[0][k] * h[k];
       if (target === 'delta') y += lastKnown;
       outputs.push(Math.min(LEVEL_CEILING_M, Math.sinh(y)));
     }
@@ -121,9 +130,41 @@ export function lstmPredictLevels(past: LstmDayInput[], future: LstmDayInput[]):
   return outputs;
 }
 
+/** Previsão de cada membro do ensemble: matriz [membro][horizonte] em metros. */
+export function lstmPredictMembers(past: LstmDayInput[], future: LstmDayInput[]): number[][] {
+  if (MEMBERS.length === 0) throw new Error('LSTM: nenhum membro carregado em lstm-weights.json');
+  return MEMBERS.map((m) => lstmForwardMember(m, past, future));
+}
+
+export interface LstmEnsembleResult {
+  mean: number[]; // média dos membros por horizonte (m)
+  spread: number[]; // desvio-padrão entre membros por horizonte (m) — incerteza do modelo
+  members: number[][];
+}
+
+/** Média e espalhamento do ensemble de sementes. */
+export function lstmPredictEnsemble(past: LstmDayInput[], future: LstmDayInput[]): LstmEnsembleResult {
+  const members = lstmPredictMembers(past, future);
+  const Hn = W.meta.horizon;
+  const mean = new Array<number>(Hn).fill(0);
+  const spread = new Array<number>(Hn).fill(0);
+  for (let h = 0; h < Hn; h++) {
+    const vals = members.map((m) => m[h]);
+    const mu = vals.reduce((a, b) => a + b, 0) / vals.length;
+    mean[h] = mu;
+    spread[h] = vals.length > 1 ? Math.sqrt(vals.reduce((a, b) => a + (b - mu) ** 2, 0) / vals.length) : 0;
+  }
+  return { mean, spread, members };
+}
+
+/** Nível previsto (média do ensemble) para +1..+7 — compatível com a API anterior. */
+export function lstmPredictLevels(past: LstmDayInput[], future: LstmDayInput[]): number[] {
+  return lstmPredictEnsemble(past, future).mean;
+}
+
 /** Metadados do modelo (para exibição/diagnóstico). */
 export function lstmModelInfo() {
-  return { ...W.meta, sigmaByHorizon: W.sigma_by_horizon };
+  return { ...W.meta, members: MEMBERS.length, sigmaByHorizon: W.sigma_by_horizon };
 }
 
 /**
@@ -151,7 +192,8 @@ export function calculateLstmForecast(
     future.push({ ...last, rain: 0 });
   }
 
-  const levels = lstmPredictLevels(pastDays, future);
+  const ens = lstmPredictEnsemble(pastDays, future);
+  const levels = ens.mean;
 
   const riskFromLevel = (lvl: number): RiskLevel =>
     lvl >= RISK_THRESHOLDS.EMERGENCY ? 'emergency' : lvl >= RISK_THRESHOLDS.ALERT ? 'alert' : lvl >= RISK_THRESHOLDS.ATTENTION ? 'attention' : 'normal';
@@ -179,7 +221,11 @@ export function calculateLstmForecast(
     if (i > W.meta.horizon) return;
     const expected = Number(Math.max(0.3, levels[i - 1]).toFixed(2));
     const rain3d = future.slice(Math.max(0, i - 3), i).reduce((a, b) => a + b.rain, 0);
-    const sigma = (W.sigma_by_horizon[Math.min(i, W.sigma_by_horizon.length - 1)] || 0.5) * Math.min(3, 1 + 0.02 * rain3d);
+    // σ total = σ dos resíduos da média (hidrológico/meteorológico, escalado pela chuva)
+    //           ⊕ espalhamento entre sementes (incerteza do modelo), somados em quadratura.
+    // O spread sozinho subestima o erro total (Komma et al., 2007) — nunca usá-lo isolado.
+    const sigmaResid = (W.sigma_by_horizon[Math.min(i, W.sigma_by_horizon.length - 1)] || 0.5) * Math.min(3, 1 + 0.02 * rain3d);
+    const sigma = Math.sqrt(sigmaResid ** 2 + (ens.spread[i - 1] ?? 0) ** 2);
     const minLvl = Number(Math.max(0.3, expected - 1.28 * sigma).toFixed(2));
     const maxLvl = Number((expected + 1.28 * sigma * 1.2).toFixed(2));
     if (maxLvl > maxProjected) { maxProjected = maxLvl; peakDate = dayForecast.date; peakDayOfWeek = dayForecast.dayOfWeek; }

@@ -28,10 +28,10 @@ Executa o motor de projeção contra os dados observados de 2026 (`docs/`) e o e
 ```bash
 npm run backtest:lstm          # persistência × conceitual × LSTM (1940–2026)
 python3 scripts/baixar_series_treino.py   # (opcional) refaz data/rio_negro_diario.csv.gz
-npm run train:lstm             # retreina e exporta src/data/lstm-weights.json (PyTorch, CPU)
+npm run train:lstm             # retreina o ensemble (5 sementes) e exporta src/data/lstm-weights.json (PyTorch, CPU)
 ```
 
-Rede LSTM treinada em 87 anos de cotas diárias da ANA + reanálise ERA5, com inferência em TypeScript puro (sem dependências). Ative com `GET /api/weather-forecast?model=lstm` ou `FORECAST_MODEL=lstm`. O padrão continua sendo o motor conceitual.
+Ensemble de 5 redes LSTM treinado em 87 anos de cotas diárias da ANA + reanálise ERA5, com inferência em TypeScript puro (sem dependências); a banda de incerteza combina o espalhamento entre membros com os resíduos de teste. Ative com `GET /api/weather-forecast?model=lstm` ou `FORECAST_MODEL=lstm`. O padrão continua sendo o motor conceitual.
 
 ## Executando localmente
 

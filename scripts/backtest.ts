@@ -22,7 +22,7 @@ import fs from 'fs';
 import path from 'path';
 import zlib from 'zlib';
 import { calculateHydrologicalForecast, MODEL_PARAMS } from '../src/lib/hydrological-forecast';
-import { lstmPredictLevels, lstmModelInfo, type LstmDayInput } from '../src/lib/lstm-forecast';
+import { lstmPredictEnsemble, lstmModelInfo, type LstmDayInput } from '../src/lib/lstm-forecast';
 import type { DailyWeatherForecast } from '../src/lib/weather-api';
 import { FLOOD_EVENT_2014, type DailyObservation } from '../src/data/flood-event-2014';
 
@@ -152,8 +152,9 @@ function loadTrainingCsv(): CsvDay[] {
 
 function runThreeWay(csv: CsvDay[], d0: string, d1: string, label: string) {
   const P = lstmModelInfo().past_days;
-  const stats = { lstm: {} as Record<number, Metric>, conc: {} as Record<number, Metric>, pers: {} as Record<number, Metric> };
-  HORIZONS.forEach((h) => { stats.lstm[h] = newMetric(); stats.conc[h] = newMetric(); stats.pers[h] = newMetric(); });
+  const stats = { lstm: {} as Record<number, Metric>, single: {} as Record<number, Metric>, conc: {} as Record<number, Metric>, pers: {} as Record<number, Metric> };
+  HORIZONS.forEach((h) => { stats.lstm[h] = newMetric(); stats.single[h] = newMetric(); stats.conc[h] = newMetric(); stats.pers[h] = newMetric(); });
+  const spreadSum: Record<number, number> = {}; HORIZONS.forEach((h) => (spreadSum[h] = 0));
   const rows: string[] = [];
   for (let t = P; t < csv.length - 7; t++) {
     const d = csv[t];
@@ -162,7 +163,8 @@ function runThreeWay(csv: CsvDay[], d0: string, d1: string, label: string) {
     if (targets.some((x) => x.level === null)) continue;
     const past: LstmDayInput[] = csv.slice(t - P + 1, t + 1).map((x) => ({ date: x.date, rain: x.rain, temp: x.temp, et0: x.et0, level: x.level ?? undefined }));
     const future: LstmDayInput[] = targets.map((x) => ({ date: x.date, rain: x.rain, temp: x.temp, et0: x.et0 }));
-    const lstm = lstmPredictLevels(past, future);
+    const ens = lstmPredictEnsemble(past, future);
+    const lstm = ens.mean;
 
     const forecastDaily: DailyWeatherForecast[] = [d, ...targets].slice(0, 7).map((x) => ({
       date: x.date, dateFormatted: x.date.slice(5), dayOfWeek: '', weatherCode: 0, tempMax: x.temp + 4, tempMin: x.temp - 4,
@@ -176,6 +178,8 @@ function runThreeWay(csv: CsvDay[], d0: string, d1: string, label: string) {
       const obs = targets[h - 1].level as number;
       const acc = (m: Metric, pred: number) => { const e = pred - obs; m.ae += Math.abs(e); m.se += e * e; m.bias += e; m.n++; };
       acc(stats.lstm[h], lstm[h - 1]);
+      acc(stats.single[h], ens.members[0][h - 1]);
+      spreadSum[h] += ens.spread[h - 1];
       acc(stats.conc[h], conc.projectedDays[h].expectedLevel);
       acc(stats.pers[h], d.level);
     }
@@ -184,12 +188,12 @@ function runThreeWay(csv: CsvDay[], d0: string, d1: string, label: string) {
     }
   }
   console.log(`\n=== ${label} — chuva ERA5 da bacia (${stats.lstm[1].n} previsões) ===`);
-  console.log('horiz | persistência | conceitual v2 (MAE, viés, skill) | LSTM (MAE, viés, skill)');
+  console.log('horiz | persist. | conceitual v2 (MAE viés skill) | LSTM 1 semente (MAE) | LSTM ensemble (MAE viés skill) | spread médio');
   for (const h of HORIZONS) {
     const p = stats.pers[h].ae / stats.pers[h].n;
-    const c = stats.conc[h], l = stats.lstm[h];
+    const c = stats.conc[h], l = stats.lstm[h], s1 = stats.single[h];
     const f = (m: Metric) => `${(m.ae / m.n).toFixed(3)}  ${m.bias / m.n >= 0 ? '+' : ''}${(m.bias / m.n).toFixed(3)}  ${((1 - m.ae / m.n / p) * 100).toFixed(0).padStart(3)}%`;
-    console.log(`  +${h}d | ${p.toFixed(3)}        | ${f(c)}                | ${f(l)}`);
+    console.log(`  +${h}d | ${p.toFixed(3)}    | ${f(c)}            | ${(s1.ae / s1.n).toFixed(3)}                | ${f(l)}            | ${(spreadSum[h] / l.n).toFixed(3)}`);
   }
   if (rows.length) { console.log('Dias com nível ≥ 4 m (previsão +2d):'); rows.forEach((r) => console.log(r)); }
 }
@@ -198,7 +202,7 @@ function main() {
   const modelArg = process.argv.find((a) => a.startsWith('--model='))?.split('=')[1] ?? 'conceptual';
   if (modelArg === 'lstm' || modelArg === 'both') {
     const info = lstmModelInfo();
-    console.log(`LSTM: hidden=${info.hidden} past_days=${info.past_days} target=${info.target}`);
+    console.log(`LSTM: hidden=${info.hidden} past_days=${info.past_days} target=${info.target} membros=${info.members}`);
     const csv = loadTrainingCsv();
     runThreeWay(csv, '2026-02-18', '2026-08-18', 'Telemetria 2026 (fev–ago) — teste');
     runThreeWay(csv, '2023-09-01', '2023-12-31', 'Cheia de outubro/2023 — teste');
