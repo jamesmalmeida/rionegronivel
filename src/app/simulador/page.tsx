@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, Bar, ComposedChart } from 'recharts';
 import { Play, RotateCcw, Pause } from 'lucide-react';
+import { lstmPredictLevels, type LstmDayInput } from '@/lib/lstm-forecast';
 
 const FLOOD_2014_DATA = [
   { day: 1, date: "01/jun", rain: 16.2, actualCota: 1.45, actualFlow: 64 },
@@ -73,6 +74,8 @@ export default function SimulatorPage() {
   const oldState = useRef({ level: 1.45, rainBuffer: new Array(7).fill(0) });
   // Algoritmo Novo (Curva Exponencial + Routing Físico + CN Dinâmico)
   const newState = useRef({ flow: 64, rainBuffer: new Array(7).fill(0) });
+  // Modelo LSTM
+  const lstmPast = useRef<LstmDayInput[]>([]);
 
   const calculateOldAlgorithm = (rain: number, dayIdx: number) => {
     const CN = 72;
@@ -124,6 +127,29 @@ export default function SimulatorPage() {
     return Number(newLevel.toFixed(2));
   };
 
+  const calculateLstmAlgorithm = (dayData: any, currentDay: number, eventChoice: string) => {
+    if (currentDay === 0) return lstmPast.current[0].level;
+    
+    const year = eventChoice === '2014' ? '2014' : '1992';
+    const monthMap: any = { 'mai': '05', 'jun': '06' };
+    const [d, m] = dayData.date.split('/');
+    const dateStr = `${year}-${monthMap[m]}-${d}`;
+
+    const future = [{ date: dateStr, rain: dayData.rain, temp: 15, et0: 2.5 }];
+    const predictions = lstmPredictLevels(lstmPast.current, future);
+    const predictedLevel = Number(predictions[0].toFixed(2));
+
+    lstmPast.current.push({
+      date: dateStr,
+      rain: dayData.rain,
+      temp: 15,
+      et0: 2.5,
+      level: predictedLevel
+    });
+
+    return predictedLevel;
+  };
+
   const step = () => {
     if (currentDay >= activeDataset.length) {
       setIsPlaying(false);
@@ -139,11 +165,13 @@ export default function SimulatorPage() {
 
     const oldLevel = calculateOldAlgorithm(dayData.rain, currentDay);
     const newLevel = calculateNewAlgorithm(dayData.rain, rain5, currentDay);
+    const lstmLevel = calculateLstmAlgorithm(dayData, currentDay, activeEvent);
 
     setData(prev => [...prev, {
       ...dayData,
       oldAlg: oldLevel,
       newAlg: newLevel,
+      lstmAlg: lstmLevel,
     }]);
 
     setCurrentDay(prev => prev + 1);
@@ -163,11 +191,23 @@ export default function SimulatorPage() {
     setCurrentDay(0);
     setData([]);
     
+    const activeData = eventChoice === '2014' ? FLOOD_2014_DATA : FLOOD_1992_DATA;
     const initialCota = eventChoice === '2014' ? 1.45 : 1.65;
     const initialFlow = eventChoice === '2014' ? 64 : 65.27;
 
     oldState.current = { level: initialCota, rainBuffer: new Array(7).fill(0) };
     newState.current = { flow: initialFlow, rainBuffer: new Array(7).fill(0) };
+    
+    const year = eventChoice === '2014' ? '2014' : '1992';
+    const monthMap: any = { 'mai': '05', 'jun': '06' };
+    const [d, m] = activeData[0].date.split('/');
+    lstmPast.current = [{
+      date: `${year}-${monthMap[m]}-${d}`,
+      rain: activeData[0].rain,
+      temp: 15,
+      et0: 2.5,
+      level: initialCota
+    }];
   };
 
   return (
@@ -205,21 +245,26 @@ export default function SimulatorPage() {
           </div>
         </div>
 
-        <div className="grid grid-cols-3 gap-6 mb-6">
+        <div className="grid grid-cols-4 gap-6 mb-6">
           <div className="bg-blue-50 p-4 rounded-lg border border-blue-100">
             <div className="text-blue-600 text-sm font-semibold mb-1">Dia Atual</div>
             <div className="text-2xl font-bold">{data.length > 0 ? data[data.length-1].date : '--/--'}</div>
             <div className="text-sm text-gray-500">Chuva: {data.length > 0 ? data[data.length-1].rain : 0} mm</div>
           </div>
           <div className="bg-red-50 p-4 rounded-lg border border-red-100">
-            <div className="text-red-600 text-sm font-semibold mb-1">Algoritmo Antigo (Linear)</div>
+            <div className="text-red-600 text-sm font-semibold mb-1">Algoritmo Antigo</div>
             <div className="text-2xl font-bold">{data.length > 0 ? data[data.length-1].oldAlg : '--'} m</div>
             <div className="text-sm text-gray-500">Coeficiente fixo de 0.13</div>
           </div>
           <div className="bg-emerald-50 p-4 rounded-lg border border-emerald-100">
-            <div className="text-emerald-600 text-sm font-semibold mb-1">Novo Algoritmo (Físico)</div>
+            <div className="text-emerald-600 text-sm font-semibold mb-1">Algoritmo Físico</div>
             <div className="text-2xl font-bold">{data.length > 0 ? data[data.length-1].newAlg : '--'} m</div>
-            <div className="text-sm text-gray-500">Curva Exponencial + CN Dinâmico</div>
+            <div className="text-sm text-gray-500">Curva Exponencial</div>
+          </div>
+          <div className="bg-purple-50 p-4 rounded-lg border border-purple-100">
+            <div className="text-purple-600 text-sm font-semibold mb-1">IA LSTM (Ensemble)</div>
+            <div className="text-2xl font-bold">{data.length > 0 ? data[data.length-1].lstmAlg : '--'} m</div>
+            <div className="text-sm text-gray-500">Rede Neural Recorrente</div>
           </div>
         </div>
 
@@ -237,7 +282,8 @@ export default function SimulatorPage() {
                   if (name === "rain") return [`${value} mm`, "Chuva Diária"];
                   if (name === "actualCota") return [`${value} m`, "Cota REAL Registrada"];
                   if (name === "oldAlg") return [`${value} m`, "Algoritmo Antigo (Linear)"];
-                  if (name === "newAlg") return [`${value} m`, "Novo Algoritmo (Físico)"];
+                  if (name === "newAlg") return [`${value} m`, "Algoritmo Físico"];
+                  if (name === "lstmAlg") return [`${value} m`, "IA LSTM (Ensemble)"];
                   return [value, name];
                 }}
               />
@@ -247,7 +293,8 @@ export default function SimulatorPage() {
               
               <Line yAxisId="left" type="monotone" dataKey="actualCota" name="Cota REAL (ANA)" stroke="#1f2937" strokeWidth={3} dot={{ r: 4 }} activeDot={{ r: 6 }} />
               <Line yAxisId="left" type="monotone" dataKey="oldAlg" name="Algoritmo Antigo" stroke="#ef4444" strokeWidth={2} strokeDasharray="5 5" dot={false} />
-              <Line yAxisId="left" type="monotone" dataKey="newAlg" name="Novo Algoritmo" stroke="#10b981" strokeWidth={3} dot={false} />
+              <Line yAxisId="left" type="monotone" dataKey="newAlg" name="Algoritmo Físico" stroke="#10b981" strokeWidth={3} dot={false} />
+              <Line yAxisId="left" type="monotone" dataKey="lstmAlg" name="IA LSTM" stroke="#a855f7" strokeWidth={3} dot={false} />
               
             </ComposedChart>
           </ResponsiveContainer>
