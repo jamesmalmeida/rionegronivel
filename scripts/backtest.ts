@@ -1,7 +1,8 @@
 // ============================================================
 // Backtest do motor hidrológico — RioMafra Alerta
 //
-// Uso:  npm run backtest
+// Uso:  npm run backtest                 (motor conceitual, chuva do posto)
+//       npm run backtest -- --model=lstm  (LSTM vs conceitual, chuva ERA5 da bacia)
 //
 // Avalia calculateHydrologicalForecast() contra dados observados usando
 // "previsão perfeita" de chuva (chuva observada no posto ANA 65100001).
@@ -19,7 +20,9 @@
 
 import fs from 'fs';
 import path from 'path';
+import zlib from 'zlib';
 import { calculateHydrologicalForecast, MODEL_PARAMS } from '../src/lib/hydrological-forecast';
+import { lstmPredictLevels, lstmModelInfo, type LstmDayInput } from '../src/lib/lstm-forecast';
 import type { DailyWeatherForecast } from '../src/lib/weather-api';
 import { FLOOD_EVENT_2014, type DailyObservation } from '../src/data/flood-event-2014';
 
@@ -134,7 +137,80 @@ function replayEvent(series: DailyObservation[], startDate: string, label: strin
   });
 }
 
+// ---------------- Modo LSTM (comparação a três: persistência / conceitual / LSTM) ----------------
+
+interface CsvDay { date: string; level: number | null; rain: number; temp: number; et0: number; rainStation: number | null }
+
+function loadTrainingCsv(): CsvDay[] {
+  const file = path.join(__dirname, '..', 'data', 'rio_negro_diario.csv.gz');
+  const text = zlib.gunzipSync(fs.readFileSync(file)).toString('utf8');
+  return text.trim().split('\n').slice(1).map((l) => {
+    const [date, level, , rain, temp, et0, rs] = l.split(',');
+    return { date, level: level ? parseFloat(level) : null, rain: parseFloat(rain), temp: parseFloat(temp), et0: parseFloat(et0), rainStation: rs ? parseFloat(rs) : null };
+  });
+}
+
+function runThreeWay(csv: CsvDay[], d0: string, d1: string, label: string) {
+  const P = lstmModelInfo().past_days;
+  const stats = { lstm: {} as Record<number, Metric>, conc: {} as Record<number, Metric>, pers: {} as Record<number, Metric> };
+  HORIZONS.forEach((h) => { stats.lstm[h] = newMetric(); stats.conc[h] = newMetric(); stats.pers[h] = newMetric(); });
+  const rows: string[] = [];
+  for (let t = P; t < csv.length - 7; t++) {
+    const d = csv[t];
+    if (d.date < d0 || d.date > d1 || d.level === null) continue;
+    const targets = csv.slice(t + 1, t + 8);
+    if (targets.some((x) => x.level === null)) continue;
+    const past: LstmDayInput[] = csv.slice(t - P + 1, t + 1).map((x) => ({ date: x.date, rain: x.rain, temp: x.temp, et0: x.et0, level: x.level ?? undefined }));
+    const future: LstmDayInput[] = targets.map((x) => ({ date: x.date, rain: x.rain, temp: x.temp, et0: x.et0 }));
+    const lstm = lstmPredictLevels(past, future);
+
+    const forecastDaily: DailyWeatherForecast[] = [d, ...targets].slice(0, 7).map((x) => ({
+      date: x.date, dateFormatted: x.date.slice(5), dayOfWeek: '', weatherCode: 0, tempMax: x.temp + 4, tempMin: x.temp - 4,
+      windSpeedMax: 0, precipitationSum: x.rain, precipitationProbability: 100, weatherDescription: '', weatherIcon: '',
+    }));
+    const prevLevel = csv[t - 1].level ?? d.level;
+    const antecedent = csv.slice(t - 15, t).map((x) => x.rain).reverse();
+    const conc = calculateHydrologicalForecast(d.level, (d.level - prevLevel) / 24, forecastDaily, csv[t - 1].rain, 0.25, 0, undefined, { antecedentDailyRain: antecedent });
+
+    for (const h of HORIZONS) {
+      const obs = targets[h - 1].level as number;
+      const acc = (m: Metric, pred: number) => { const e = pred - obs; m.ae += Math.abs(e); m.se += e * e; m.bias += e; m.n++; };
+      acc(stats.lstm[h], lstm[h - 1]);
+      acc(stats.conc[h], conc.projectedDays[h].expectedLevel);
+      acc(stats.pers[h], d.level);
+    }
+    if (targets[1].level! >= 4.0 || d.level >= 4.0) {
+      rows.push(`  ${d.date}  hoje ${d.level.toFixed(2)}  chuva3d ${(d.rain + targets[0].rain + targets[1].rain).toFixed(0).padStart(3)} | +2d obs ${targets[1].level!.toFixed(2)}  conc ${conc.projectedDays[2].expectedLevel.toFixed(2)}  lstm ${lstm[1].toFixed(2)}`);
+    }
+  }
+  console.log(`\n=== ${label} — chuva ERA5 da bacia (${stats.lstm[1].n} previsões) ===`);
+  console.log('horiz | persistência | conceitual v2 (MAE, viés, skill) | LSTM (MAE, viés, skill)');
+  for (const h of HORIZONS) {
+    const p = stats.pers[h].ae / stats.pers[h].n;
+    const c = stats.conc[h], l = stats.lstm[h];
+    const f = (m: Metric) => `${(m.ae / m.n).toFixed(3)}  ${m.bias / m.n >= 0 ? '+' : ''}${(m.bias / m.n).toFixed(3)}  ${((1 - m.ae / m.n / p) * 100).toFixed(0).padStart(3)}%`;
+    console.log(`  +${h}d | ${p.toFixed(3)}        | ${f(c)}                | ${f(l)}`);
+  }
+  if (rows.length) { console.log('Dias com nível ≥ 4 m (previsão +2d):'); rows.forEach((r) => console.log(r)); }
+}
+
 function main() {
+  const modelArg = process.argv.find((a) => a.startsWith('--model='))?.split('=')[1] ?? 'conceptual';
+  if (modelArg === 'lstm' || modelArg === 'both') {
+    const info = lstmModelInfo();
+    console.log(`LSTM: hidden=${info.hidden} past_days=${info.past_days} target=${info.target}`);
+    const csv = loadTrainingCsv();
+    runThreeWay(csv, '2026-02-18', '2026-08-18', 'Telemetria 2026 (fev–ago) — teste');
+    runThreeWay(csv, '2023-09-01', '2023-12-31', 'Cheia de outubro/2023 — teste');
+    runThreeWay(csv, '2014-06-01', '2014-06-30', 'Evento extremo junho/2014 — validação (fora do treino do LSTM)');
+    runThreeWay(csv, '2010-01-01', '2017-06-30', 'Validação completa 2010–2017');
+    runThreeWay(csv, '2017-07-01', '2026-08-18', 'Teste completo 2017–2026 (estação telemétrica)');
+    if (modelArg === 'lstm') return;
+  }
+  mainConceptual();
+}
+
+function mainConceptual() {
   console.log('Parâmetros:', JSON.stringify(MODEL_PARAMS));
   const file = path.join(__dirname, '..', 'docs', 'dados_rio_negro_18_fev_a_18_ago_2026.xls');
   const s2026 = loadSnirhDaily(file);

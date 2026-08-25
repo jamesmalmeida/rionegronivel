@@ -282,7 +282,11 @@ com $\Phi$ a função de distribuição Normal padrão (substitui a tabela discr
 
 O motor anterior tinha MAE de 0,48 / 0,60 / 0,70 / 0,87 m nos mesmos horizontes de 2026 — pior que a persistência em todos eles. Limitação conhecida: em eventos de inverno com chuva concentrada a montante, o modelo subestima o pico (ver `npm run backtest`, replays de 29/06 e 14/08/2026); a solução estrutural é integrar uma estação fluviométrica de montante (parâmetro `upstreamTrendRate`, já previsto na assinatura).
 
-### 5.8 Painel de Fatores Agravantes do Dashboard
+### 5.8 Modo LSTM (opcional)
+
+[lstm-forecast.ts](src/lib/lstm-forecast.ts) implementa, em TypeScript puro, a inferência de uma rede LSTM (1 camada, 32 unidades, 5.921 parâmetros) treinada por [scripts/train_lstm.py](scripts/train_lstm.py) sobre 1940–2009 (cota diária ANA + reanálise ERA5), validada em 2010–2017 e testada em 2017–2026. Entrada: janela de 90 dias passados (chuva, temperatura, ET0, sazonalidade, nível) + 7 dias de previsão; saída: nível em +1..+7 d. Ativação: `?model=lstm` na rota `/api/weather-forecast` ou `FORECAST_MODEL=lstm`. No teste de 9 anos fora da amostra reduz o MAE em 24–43% vs. persistência e 3–16% vs. o motor conceitual (detalhes e limitações em [docs/ANALISE_MODELO.md §5](docs/ANALISE_MODELO.md)). O padrão permanece o motor conceitual.
+
+### 5.9 Painel de Fatores Agravantes do Dashboard
 
 O componente [aggravating-factors-card.tsx](src/components/dashboard/aggravating-factors-card.tsx) resume esses sensores físicos para o público geral:
 

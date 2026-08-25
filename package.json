@@ -8,7 +8,9 @@
     "build": "next build --webpack",
     "start": "next start",
     "lint": "eslint",
-    "backtest": "tsx scripts/backtest.ts"
+    "backtest": "tsx scripts/backtest.ts",
+    "backtest:lstm": "tsx scripts/backtest.ts --model=lstm",
+    "train:lstm": "python3 scripts/train_lstm.py"
   },
   "dependencies": {
     "@ducanh2912/next-pwa": "^10.2.9",
