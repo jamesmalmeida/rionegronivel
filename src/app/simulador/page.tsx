@@ -106,8 +106,8 @@ export default function SimulatorPage() {
     const Ia = 0.2 * S;
     const Pe = rain > Ia ? Math.pow(rain - Ia, 2) / (rain + 0.8 * S) : 0;
 
-    const weights = [0.05, 0.10, 0.20, 0.30, 0.20, 0.10, 0.05];
-    const basinAreaCoef = 8.5;
+    const weights = [0.40, 0.30, 0.15, 0.10, 0.05, 0.0, 0.0];
+    const basinAreaCoef = 4.5;
     
     for (let w = 0; w < weights.length; w++) {
       if (dayIdx + w < 30) {
@@ -118,7 +118,7 @@ export default function SimulatorPage() {
     const inflowFlow = newState.current.rainBuffer.shift() || 0;
     newState.current.rainBuffer.push(0);
 
-    newState.current.flow = (newState.current.flow * 0.92) + inflowFlow;
+    newState.current.flow = (newState.current.flow * 0.90) + inflowFlow;
 
     const newLevel = Math.pow(Math.max(10, newState.current.flow) / 23.0, 0.724);
     return Number(newLevel.toFixed(2));
