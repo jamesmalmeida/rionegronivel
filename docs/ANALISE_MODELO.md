@@ -31,7 +31,11 @@ A arquitetura é adequada ao problema (um modelo conceitual agregado é a escolh
 
 \* Persistência = "amanhã o rio estará como hoje". É o *baseline* mínimo de qualquer sistema operacional (Pappenberger et al., 2015); um modelo que não o supera é pior do que não ter modelo.
 
-**O motor v1 era pior que a persistência em todos os horizontes.** Causas identificadas, em ordem de impacto:
+**O motor v1 era pior que a persistência em todos os horizontes.**
+
+> **Nota sobre o modelo intermediário (commits `2dc924d`–`5ef60b1`, "modelo físico exponencial").** Enquanto esta análise era feita, o autor substituiu o motor por uma variante com kernel de 5 dias [0,40 0,30 0,15 0,10 0,05], recessão exponencial no domínio da vazão (k = 0,90) e curva-chave Q = 23·H^1,38. A direção é a mesma desta análise (resposta mais rápida, recessão exponencial), mas o backtest com os mesmos dados de 2026 dá MAE de **0,481 / 0,590 / 0,668 / 0,758 m** (+1/2/3/5 d) com viés +0,36 m — ainda pior que a persistência, porque o piso de 1,63 m foi mantido e os coeficientes não foram verificados contra dados. Este PR substitui essa variante; o `npm run backtest` permite comparar qualquer versão futura do motor com o mesmo protocolo.
+
+Causas identificadas no v1, em ordem de impacto:
 
 1. **Piso de 1,63 m.** A "cota média" histórica foi usada como nível mínimo. Em 2026 o rio esteve abaixo de 0,92 m em 25% dos dias (mínimo 0,45 m). O piso sozinho explica o viés de +0,4 m.
 2. **Recessão 3× lenta.** Para o rio a 5 m, a v1 previa queda de 0,14 m/dia; observado: 0,45 m/dia. Em dias sem chuva de 2026, a razão `(h−0,9)/(h_ant−0,9)` foi 0,80–0,88 em todas as faixas de cota — comportamento de reservatório linear.
