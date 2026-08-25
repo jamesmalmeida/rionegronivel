@@ -1,5 +1,7 @@
 'use client';
 
+import { useMemo } from 'react';
+
 import {
   ComposedChart,
   Area,
@@ -17,6 +19,7 @@ import {
 import { TrendingUp, TrendingDown, Minus, Info, Sparkles, CloudRain, AlertTriangle } from 'lucide-react';
 import type { CombinedChartPoint } from '@/app/api/weather-forecast/route';
 import type { HydrologicalProjectionResult } from '@/lib/hydrological-forecast';
+import { describePlottedSeries } from '@/lib/trend-summary';
 
 interface ForecastTrendChartProps {
   data: CombinedChartPoint[];
@@ -55,7 +58,24 @@ function TodayBadge(props: { viewBox?: { x?: number; y?: number } }) {
 }
 
 export default function ForecastTrendChart({ data, projection, title, subtitle, rightAction }: ForecastTrendChartProps) {
-  const trend = projection.overallTrend;
+  // Descreve a série efetivamente plotada neste gráfico, não o resumo de 7 dias
+  // A janela de curto prazo é deduzida da granularidade da série (ver trend-summary.ts)
+  const trend = describePlottedSeries(data);
+
+  // A faixa de incerteza precisa ser uma área EM FAIXA: no Recharts, uma <Area>
+  // com dataKey simples preenche do valor até a base do eixo — era por isso que
+  // o sombreado descia até o fundo do gráfico em vez de envolver a linha.
+  const chartData = useMemo(
+    () =>
+      data.map((d) => ({
+        ...d,
+        uncertaintyBand:
+          d.isForecast && typeof d.minLevel === 'number' && typeof d.maxLevel === 'number' && d.maxLevel > d.minLevel
+            ? ([d.minLevel, d.maxLevel] as [number, number])
+            : undefined,
+      })),
+    [data]
+  );
   const isRising = trend.direction === 'rising';
   const isFalling = trend.direction === 'falling';
 
@@ -122,7 +142,7 @@ export default function ForecastTrendChart({ data, projection, title, subtitle, 
           {trend.summary}
           {isRising && trend.maxProjectedLevel && (
             <span className="text-rose-700 font-bold ml-1">
-              (Nível máximo estimado em {trend.maxProjectedLevel.toFixed(2)}m).
+              (Pico esperado de {trend.maxProjectedLevel.toFixed(2).replace('.', ',')} m).
             </span>
           )}
         </p>
@@ -131,7 +151,7 @@ export default function ForecastTrendChart({ data, projection, title, subtitle, 
       {/* Gráfico Recharts */}
       <div className="w-full h-[360px] sm:h-[400px] min-h-0">
         <ResponsiveContainer width="100%" height="100%">
-          <ComposedChart data={data} margin={{ top: 35, right: 12, left: -15, bottom: 0 }}>
+          <ComposedChart data={chartData} margin={{ top: 35, right: 12, left: -15, bottom: 0 }}>
             <defs>
               {/* Gradiente para área de incerteza da previsão */}
               <linearGradient id="forecastUncertaintyGrad" x1="0" y1="0" x2="0" y2="1">
@@ -342,10 +362,12 @@ export default function ForecastTrendChart({ data, projection, title, subtitle, 
             <Area
               yAxisId="left"
               type="monotone"
-              dataKey="maxLevel"
-              name="Cenário Máximo"
+              dataKey="uncertaintyBand"
+              name="Faixa de Incerteza (p10–p90)"
               stroke="transparent"
-              fill="url(#forecastUncertaintyGrad)"
+              fill="#38bdf8"
+              fillOpacity={0.22}
+              connectNulls={false}
               isAnimationActive={true}
             />
 

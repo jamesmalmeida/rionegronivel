@@ -4,6 +4,7 @@
 
 import { RISK_THRESHOLDS, RiskLevel } from './constants';
 import { predictiveBand, exceedanceProbability, rain3dForHorizon } from './uncertainty';
+import { describeProjectedTrend } from './trend-summary';
 import { DailyWeatherForecast, HourlyWeatherForecast } from './weather-api';
 
 export interface ProjectedDay {
@@ -39,7 +40,10 @@ export interface HydrologicalProjectionResult {
     direction: 'rising' | 'falling' | 'stable';
     label: string; // "Tendência de Aumento", "Tendência de Redução", "Estável"
     summary: string;
+    /** Pico da trajetória ESPERADA (m). */
     maxProjectedLevel: number;
+    /** Pico do cenário pessimista — topo da faixa de incerteza (m). */
+    maxScenarioLevel: number;
     peakDate: string;
     peakDayOfWeek: string;
     levelDiffFromNow: number; // Diferença em metros (+/-)
@@ -219,9 +223,6 @@ export function calculateHydrologicalForecast(
   // ---- 3. Integração diária ----
   const projectedDays: ProjectedDay[] = [];
   let runningLevel = safeCurrent;
-  let maxProjected = safeCurrent;
-  let peakDate = forecastDaily[0]?.date || '';
-  let peakDayOfWeek = forecastDaily[0]?.dayOfWeek || '';
   let maxFloodProb = 0;
   let maxAlertProb = 0;
 
@@ -270,12 +271,6 @@ export function calculateHydrologicalForecast(
     const minLvl = band.min;
     const maxLvl = band.max;
 
-    if (maxLvl > maxProjected) {
-      maxProjected = maxLvl;
-      peakDate = dayForecast.date;
-      peakDayOfWeek = dayForecast.dayOfWeek;
-    }
-
     // ---- 5. Probabilidade de superação: F_e(esperado − limiar) sobre os resíduos ----
     const floodProb = exceedanceProbability('conceptual', i, rain3d, expected, RISK_THRESHOLDS.EMERGENCY);
     const alertProb = exceedanceProbability('conceptual', i, rain3d, expected, RISK_THRESHOLDS.ALERT);
@@ -309,36 +304,23 @@ export function calculateHydrologicalForecast(
     });
   }
 
-  // 6. Determina a tendência qualitativa geral
-  const finalDayLevel = projectedDays[projectedDays.length - 1]?.expectedLevel ?? safeCurrent;
-  const levelDiff = Number((maxProjected - safeCurrent).toFixed(2));
-  const netDiff = Number((finalDayLevel - safeCurrent).toFixed(2));
+  // 6. Tendência qualitativa, fiel ao formato da trajetória esperada
+  const overallTrend = describeProjectedTrend(safeCurrent, projectedDays);
 
-  let direction: 'rising' | 'falling' | 'stable' = 'stable';
-  let trendLabel = 'Estável';
-  let summary = 'O nível do rio deve oscilar próximo da estabilidade nos próximos dias.';
-
-  if (levelDiff >= 0.35 || netDiff >= 0.25) {
-    direction = 'rising';
-    trendLabel = 'Tendência de Aumento';
-    summary = `O rio apresenta tendência de elevação com pico previsto em ${peakDayOfWeek} (${maxProjected.toFixed(2)}m).`;
-  } else if (netDiff <= -0.30) {
-    direction = 'falling';
-    trendLabel = 'Tendência de Redução';
-    summary = `O rio apresenta tendência de vazante contínua com escoamento das águas.`;
-  }
-
-  // 7. Categoria de risco geral e orientações
+  // 7. Categoria de risco geral e orientações.
+  // Os gatilhos por nível usam o pico ESPERADO; a cauda da distribuição entra
+  // pelas probabilidades, que são calibradas empiricamente (ver uncertainty.ts).
+  const expectedPeak = overallTrend.maxProjectedLevel;
   let floodRiskCategory: 'baixo' | 'moderado' | 'alto' | 'critico' = 'baixo';
   let riskAdvice = 'Sem risco iminente de enchente. Condições hidrológicas favoráveis.';
 
-  if (maxFloodProb >= 70 || maxProjected >= RISK_THRESHOLDS.EMERGENCY) {
+  if (maxFloodProb >= 70 || expectedPeak >= RISK_THRESHOLDS.EMERGENCY) {
     floodRiskCategory = 'critico';
     riskAdvice = 'ALERTA MÁXIMO: Alta probabilidade de transbordamento e enchente nos próximos dias. Prepare medidas preventivas.';
-  } else if (maxFloodProb >= 35 || maxAlertProb >= 65 || maxProjected >= RISK_THRESHOLDS.ALERT) {
+  } else if (maxFloodProb >= 35 || maxAlertProb >= 65 || expectedPeak >= RISK_THRESHOLDS.ALERT) {
     floodRiskCategory = 'alto';
     riskAdvice = 'Risco elevado de alagamentos em áreas baixas e ribeirinhas. Acompanhe os boletins horários.';
-  } else if (maxFloodProb >= 15 || maxAlertProb >= 30 || maxProjected >= RISK_THRESHOLDS.ATTENTION) {
+  } else if (maxFloodProb >= 15 || maxAlertProb >= 30 || expectedPeak >= RISK_THRESHOLDS.ATTENTION) {
     floodRiskCategory = 'moderado';
     riskAdvice = 'Atenção com previsão de chuvas acumuladas. O rio subirá, mas com baixa chance de invasão de moradias.';
   }
@@ -422,15 +404,7 @@ export function calculateHydrologicalForecast(
     currentLevel: safeCurrent,
     projectedDays,
     projectedHours,
-    overallTrend: {
-      direction,
-      label: trendLabel,
-      summary,
-      maxProjectedLevel: Number(maxProjected.toFixed(2)),
-      peakDate,
-      peakDayOfWeek,
-      levelDiffFromNow: levelDiff,
-    },
+    overallTrend,
     overallFloodProbability: maxFloodProb,
     overallAlertProbability: maxAlertProb,
     floodRiskCategory,
