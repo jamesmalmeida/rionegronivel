@@ -70,12 +70,12 @@ export default function ShareButton({
       `🌧️ *Chuva 24h:* ${precip24h.toFixed(1)} mm\n` +
       `⏰ *Leitura:* ${formattedDate}\n\n` +
       `👉 Acompanhe ao vivo e veja a previsão de 7 dias:` +
-      (includeUrl ? `\nhttps://riomafra.vercel.app` : '')
+      (includeUrl && typeof window !== 'undefined' ? `\n${window.location.origin}` : '')
     );
   };
 
   const handleShare = async () => {
-    const url = 'https://riomafra.vercel.app';
+    const url = typeof window !== 'undefined' ? window.location.origin : '';
 
     if (navigator.share) {
       try {

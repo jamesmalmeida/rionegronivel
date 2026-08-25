@@ -17,12 +17,12 @@ function formatAnaDate(date: Date): string {
 
 export async function GET(request: Request) {
   try {
-    // Proteção: aceita chamadas da Vercel Cron (header) OU de serviço externo (query param)
-    const isVercelCron = request.headers.get('Authorization') === `Bearer ${process.env.CRON_SECRET}`;
+    // Proteção: aceita chamadas do Agendador (header) OU de serviço externo (query param)
+    const isHeaderCron = request.headers.get('Authorization') === `Bearer ${process.env.CRON_SECRET}`;
     const url = new URL(request.url);
     const isExternalCron = url.searchParams.get('key') === process.env.CRON_SECRET;
 
-    if (process.env.CRON_SECRET && !isVercelCron && !isExternalCron) {
+    if (process.env.CRON_SECRET && !isHeaderCron && !isExternalCron) {
       return NextResponse.json({ success: false, error: 'Unauthorized' }, { status: 401 });
     }
     // 1. Busca leituras mais recentes da telemetria da ANA

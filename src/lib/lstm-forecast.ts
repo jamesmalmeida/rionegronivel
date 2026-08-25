@@ -7,7 +7,7 @@
 // 2017–2026 (estação telemétrica). Pesos em src/data/lstm-weights.json.
 //
 // A inferência é um forward pass manual (sem dependências) — ~100 passos ×
-// (8→32) — executa em < 5 ms no Node/Vercel.
+// (8→32) — executa em < 5 ms no backend.
 //
 // Entradas por dia da janela (past_days passados + 7 futuros):
 //   log1p(chuva), temp, ET0, sen(doy), cos(doy), asinh(nível ou 0), nível conhecido?, dia futuro?
