@@ -233,7 +233,7 @@ export default function SimulatorPage() {
               
               <Tooltip 
                 contentStyle={{ borderRadius: '8px', border: 'none', boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)' }}
-                formatter={(value: any, name: string) => {
+                formatter={(value: any, name: any) => {
                   if (name === "rain") return [`${value} mm`, "Chuva Diária"];
                   if (name === "actualCota") return [`${value} m`, "Cota REAL Registrada"];
                   if (name === "oldAlg") return [`${value} m`, "Algoritmo Antigo (Linear)"];
